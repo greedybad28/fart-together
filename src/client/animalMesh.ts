@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RAFT } from '../shared/constants.js';
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -37,6 +38,7 @@ export function createAnimalRig(
 ): AnimalRig {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
+  bodyPivot.scale.setScalar(RAFT.characterScale);
   root.add(bodyPivot);
 
   const mainMat = new THREE.MeshLambertMaterial({ color: colorHex });
@@ -135,8 +137,8 @@ export function createAnimalRig(
     depthTest: false
   });
   const labelSprite = new THREE.Sprite(spriteMat);
-  labelSprite.position.set(0, 1.65, 0);
-  labelSprite.scale.set(2.1, 0.66, 1);
+  labelSprite.position.set(0, 1.22, 0);
+  labelSprite.scale.set(1.55, 0.48, 1);
   root.add(labelSprite);
 
   const rig: AnimalRig = {

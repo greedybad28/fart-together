@@ -56,80 +56,80 @@ export function createCircularBoatMesh(): BoatMeshHandle {
 
   // 1. Curved circular boat hull via LatheGeometry (outer edge at RAFT.radius)
   const hullProfile = [
-    new THREE.Vector2(0.0, -0.52),
-    new THREE.Vector2(RAFT.radius * 0.58, -0.48),
-    new THREE.Vector2(RAFT.radius * 0.86, -0.26),
-    new THREE.Vector2(RAFT.radius * 0.98, 0.14),
-    new THREE.Vector2(RAFT.radius, 0.52),
-    new THREE.Vector2(RAFT.radius - 0.24, 0.52),
-    new THREE.Vector2(RAFT.radius - 0.34, 0.12),
-    new THREE.Vector2(0.0, 0.08)
+    new THREE.Vector2(0.0, -0.44),
+    new THREE.Vector2(RAFT.radius * 0.58, -0.4),
+    new THREE.Vector2(RAFT.radius * 0.86, -0.22),
+    new THREE.Vector2(RAFT.radius * 0.98, 0.12),
+    new THREE.Vector2(RAFT.radius, 0.42),
+    new THREE.Vector2(RAFT.radius - 0.18, 0.42),
+    new THREE.Vector2(RAFT.radius - 0.26, 0.1),
+    new THREE.Vector2(0.0, 0.06)
   ];
-  const hullGeo = new THREE.LatheGeometry(hullProfile, 40);
+  const hullGeo = new THREE.LatheGeometry(hullProfile, 36);
   const hullMesh = new THREE.Mesh(hullGeo, woodDarkMat);
   hullGroup.add(hullMesh);
 
   // 2. Raised curved wooden gunwale rim & decorative rope band
-  const gunwaleGeo = new THREE.TorusGeometry(RAFT.radius - 0.12, 0.2, 10, 48);
+  const gunwaleGeo = new THREE.TorusGeometry(RAFT.radius - 0.1, 0.15, 8, 40);
   gunwaleGeo.rotateX(Math.PI / 2);
   const gunwaleMesh = new THREE.Mesh(gunwaleGeo, woodTrimMat);
-  gunwaleMesh.position.y = 0.52;
+  gunwaleMesh.position.y = 0.42;
   hullGroup.add(gunwaleMesh);
 
-  const ropeGeo = new THREE.TorusGeometry(RAFT.radius + 0.02, 0.075, 8, 48);
+  const ropeGeo = new THREE.TorusGeometry(RAFT.radius + 0.02, 0.055, 6, 40);
   ropeGeo.rotateX(Math.PI / 2);
   const ropeMesh = new THREE.Mesh(ropeGeo, ropeMat);
-  ropeMesh.position.y = 0.26;
+  ropeMesh.position.y = 0.22;
   hullGroup.add(ropeMesh);
 
   // 3. Wooden plank floor inset beneath the colored zone deck
-  const floorGeo = new THREE.CylinderGeometry(RAFT.radius - 0.34, RAFT.radius - 0.34, 0.08, 36);
+  const floorGeo = new THREE.CylinderGeometry(RAFT.radius - 0.26, RAFT.radius - 0.26, 0.07, 32);
   const floorMesh = new THREE.Mesh(floorGeo, woodPlankMat);
-  floorMesh.position.y = 0.09;
+  floorMesh.position.y = 0.08;
   hullGroup.add(floorMesh);
 
   // Decorative wooden plank seam lines across the floor
-  const seamGeo = new THREE.BoxGeometry((RAFT.radius - 0.55) * 1.85, 0.02, 0.05);
-  for (let offset = -3.2; offset <= 3.2; offset += 0.8) {
-    const halfChord = Math.sqrt(Math.max(0, (RAFT.radius - 0.45) ** 2 - offset * offset));
-    if (halfChord < 1) continue;
+  const seamGeo = new THREE.BoxGeometry((RAFT.radius - 0.4) * 1.85, 0.02, 0.04);
+  for (let offset = -2.0; offset <= 2.0; offset += 0.55) {
+    const halfChord = Math.sqrt(Math.max(0, (RAFT.radius - 0.34) ** 2 - offset * offset));
+    if (halfChord < 0.7) continue;
     const seam = new THREE.Mesh(seamGeo, woodMidMat);
-    seam.scale.x = halfChord / (RAFT.radius - 0.55);
-    seam.position.set(0, 0.135, offset);
+    seam.scale.x = halfChord / (RAFT.radius - 0.4);
+    seam.position.set(0, 0.12, offset);
     hullGroup.add(seam);
   }
 
   // 4. Perimeter wooden rib posts & 4 warm deck lanterns
-  const postCount = 12;
-  const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.58, 8);
-  const capGeo = new THREE.SphereGeometry(0.12, 8, 8);
+  const postCount = 8;
+  const postGeo = new THREE.CylinderGeometry(0.08, 0.095, 0.44, 7);
+  const capGeo = new THREE.SphereGeometry(0.09, 7, 7);
   const lanternGlassMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
 
   for (let i = 0; i < postCount; i++) {
     const theta = (i / postCount) * Math.PI * 2;
-    const px = Math.cos(theta) * (RAFT.radius - 0.16);
-    const pz = Math.sin(theta) * (RAFT.radius - 0.16);
+    const px = Math.cos(theta) * (RAFT.radius - 0.12);
+    const pz = Math.sin(theta) * (RAFT.radius - 0.12);
 
     const post = new THREE.Mesh(postGeo, woodMidMat);
-    post.position.set(px, 0.54, pz);
+    post.position.set(px, 0.44, pz);
     hullGroup.add(post);
 
-    const isLantern = i % 3 === 0;
+    const isLantern = i % 2 === 0;
     const cap = new THREE.Mesh(capGeo, isLantern ? lanternGlassMat : brassMat);
-    cap.position.set(px, 0.86, pz);
+    cap.position.set(px, 0.68, pz);
     hullGroup.add(cap);
   }
 
   // 5. Center wooden capstan / mast hub
-  const hubGeo = new THREE.CylinderGeometry(0.42, 0.52, 0.34, 14);
+  const hubGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.26, 12);
   const hubMesh = new THREE.Mesh(hubGeo, woodMidMat);
-  hubMesh.position.y = 0.25;
+  hubMesh.position.y = 0.2;
   hullGroup.add(hubMesh);
 
-  const hubRingGeo = new THREE.TorusGeometry(0.42, 0.05, 8, 18);
+  const hubRingGeo = new THREE.TorusGeometry(0.28, 0.04, 6, 16);
   hubRingGeo.rotateX(Math.PI / 2);
   const hubRing = new THREE.Mesh(hubRingGeo, brassMat);
-  hubRing.position.y = 0.41;
+  hubRing.position.y = 0.33;
   hullGroup.add(hubRing);
 
   const rebuildSectors = (sectorCount: number, localSectorIndex: number): void => {
@@ -139,8 +139,8 @@ export function createCircularBoatMesh(): BoatMeshHandle {
       child.geometry.dispose();
     }
 
-    const deckRadius = RAFT.radius - 0.36;
-    const dividerGeo = new THREE.BoxGeometry(deckRadius - 0.05, 0.14, 0.11);
+    const deckRadius = RAFT.radius - 0.27;
+    const dividerGeo = new THREE.BoxGeometry(deckRadius - 0.04, 0.11, 0.08);
     const dividerMat = new THREE.MeshLambertMaterial({ color: '#29150a' });
 
     for (let i = 0; i < sectorCount; i++) {

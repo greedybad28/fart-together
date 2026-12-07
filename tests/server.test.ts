@@ -227,7 +227,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
     }
 
     // Host can select map in lobby; non-host cannot
-    clients[1].ws.send(JSON.stringify({ type: 'select_map', mapId: 'frozen_farts' }));
+    clients[1].ws.send(JSON.stringify({ type: 'select_map', mapId: 'waterpark_mayhem' }));
     clients[0].ws.send(JSON.stringify({ type: 'select_map', mapId: 'pirate_panic' }));
     const mapChanged = await clients[1].nextMessage(
       (m) => m.type === 'snapshot' && m.mapId === 'pirate_panic'

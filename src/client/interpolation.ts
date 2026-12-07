@@ -120,6 +120,7 @@ export class RemoteInterpolator {
         y: lerp(older.raft.y, newer.raft.y, t),
         z: lerp(older.raft.z, newer.raft.z, t),
         vx: lerp(older.raft.vx, newer.raft.vx, t),
+        vy: lerp(older.raft.vy, newer.raft.vy, t),
         vz: lerp(older.raft.vz, newer.raft.vz, t),
         angle: lerpAngleShortest(older.raft.angle, newer.raft.angle, t),
         omega: lerp(older.raft.omega, newer.raft.omega, t),

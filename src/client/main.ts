@@ -298,7 +298,7 @@ function renderMapCards(): void {
 
     const diff = document.createElement('span');
     diff.className = 'map-card-diff';
-    diff.textContent = map.difficulty;
+    diff.textContent = `${map.difficulty} • ${map.targetTime}`;
 
     const desc = document.createElement('span');
     desc.className = 'map-card-desc';

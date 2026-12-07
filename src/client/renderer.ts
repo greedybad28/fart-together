@@ -61,10 +61,9 @@ export class BoatWorldRenderer {
 
   private cameraConfig: CameraConfig = { ...CAMERA_DEFAULTS };
   private cameraPos = new THREE.Vector3(0, CAMERA_DEFAULTS.height, CAMERA_DEFAULTS.distance);
-  private cameraTarget = new THREE.Vector3(0, 0.6, -5.0);
+  private cameraTarget = new THREE.Vector3(0, 0.4, -CAMERA_DEFAULTS.forwardTargetOffset);
   private cameraYaw = 0;
 
-  // Adaptive resolution state for mid-range mobile GPUs
   private dprCap: number;
   private lowFpsDuration = 0;
 
@@ -80,47 +79,48 @@ export class BoatWorldRenderer {
     });
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.cameraConfig.fov, 16 / 9, 0.3, 240);
+    this.camera = new THREE.PerspectiveCamera(this.cameraConfig.fov, 16 / 9, 0.4, 340);
 
-    const hemi = new THREE.HemisphereLight('#f0f9ff', '#0369a1', 1.2);
+    // Bright cartoon daylight lighting (zero shadow maps for mobile 60 FPS)
+    const hemi = new THREE.HemisphereLight('#f0f9ff', '#0369a1', 1.25);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fffbeb', 1.35);
-    sun.position.set(22, 34, 18);
+    const sun = new THREE.DirectionalLight('#fffbeb', 1.25);
+    sun.position.set(28, 42, 22);
     this.scene.add(sun);
 
-    const oceanGeo = new THREE.PlaneGeometry(320, 420, 20, 24);
+    // Distant deep backdrop plane below elevated river sections
+    const oceanGeo = new THREE.PlaneGeometry(600, 1400);
     oceanGeo.rotateX(-Math.PI / 2);
     const oceanMat = new THREE.MeshLambertMaterial({
-      color: '#0284c7',
+      color: '#0369a1',
       flatShading: true
     });
     this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    this.oceanMesh.position.set(0, -0.18, -85);
+    this.oceanMesh.position.set(0, -24, -440);
     this.scene.add(this.oceanMesh);
 
-    // Circular wooden boat + dynamic sectors
+    // Compact 3D circular wooden boat + dynamic zones
     this.boatMesh = createCircularBoatMesh();
     this.boatRoot.add(this.boatTiltGroup);
     this.boatTiltGroup.add(this.boatMesh.hullGroup);
     this.boatTiltGroup.add(this.playersGroup);
     this.scene.add(this.boatRoot);
 
-    const wakeGeo = new THREE.RingGeometry(RAFT.radius + 0.15, RAFT.radius + 0.85, 36);
+    const wakeGeo = new THREE.RingGeometry(RAFT.radius + 0.12, RAFT.radius + 0.68, 32);
     wakeGeo.rotateX(-Math.PI / 2);
     const wakeMat = new THREE.MeshBasicMaterial({
       color: '#e0f2fe',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.48,
       side: THREE.DoubleSide
     });
     this.wakeRingMesh = new THREE.Mesh(wakeGeo, wakeMat);
-    this.wakeRingMesh.position.y = -0.08;
+    this.wakeRingMesh.position.y = -0.06;
     this.scene.add(this.wakeRingMesh);
 
-    // Pooled directional green fart spheres
-    const fartGeo = new THREE.IcosahedronGeometry(0.28, 1);
-    const fartMat = new THREE.MeshLambertMaterial({ color: '#84cc16' });
+    const fartGeo = new THREE.IcosahedronGeometry(0.22, 1);
+    const fartMat = new THREE.MeshLambertMaterial({ color: '#84cc16', flatShading: true });
     this.fartMesh = new THREE.InstancedMesh(fartGeo, fartMat, MAX_FART_PARTICLES);
     this.fartMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.fartMesh.frustumCulled = false;
@@ -129,7 +129,7 @@ export class BoatWorldRenderer {
       this.fartPool.push({
         active: false,
         x: 0,
-        y: -60,
+        y: -80,
         z: 0,
         vx: 0,
         vy: 0,
@@ -140,8 +140,7 @@ export class BoatWorldRenderer {
       });
     }
 
-    // Pooled white water splash droplets
-    const splashGeo = new THREE.IcosahedronGeometry(0.17, 0);
+    const splashGeo = new THREE.IcosahedronGeometry(0.14, 0);
     const splashMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe' });
     this.splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, MAX_SPLASH_PARTICLES);
     this.splashMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -151,7 +150,7 @@ export class BoatWorldRenderer {
       this.splashPool.push({
         active: false,
         x: 0,
-        y: -60,
+        y: -80,
         z: 0,
         vx: 0,
         vy: 0,
@@ -233,18 +232,17 @@ export class BoatWorldRenderer {
 
     const linearSpeed = Math.hypot(raft.vx, raft.vz);
     const spinSpeed = Math.abs(raft.omega);
-    const wakeActivity = Math.min(1, linearSpeed / 8 + spinSpeed * 0.45);
-    this.wakeRingMesh.position.set(raft.x, -0.07, raft.z);
+    const wakeActivity = Math.min(1, linearSpeed / 8 + spinSpeed * 0.4);
+    this.wakeRingMesh.position.set(raft.x, raft.y - 0.06, raft.z);
     const wakePulse = 1 + Math.sin(raft.time * 7) * 0.03 + wakeActivity * 0.09;
     this.wakeRingMesh.scale.set(wakePulse, 1, wakePulse);
     (this.wakeRingMesh.material as THREE.MeshBasicMaterial).opacity = 0.25 + wakeActivity * 0.45;
 
-    this.oceanMesh.position.y = -0.2 + Math.sin(raft.time * 1.5) * 0.04;
     this.activeMapHandle?.update(raft.time, checkpointIndex);
 
     this.syncPlayers(players, raft.time);
     this.updateParticles(raft, players, linearSpeed, spinSpeed, dt);
-    this.updateChaseCamera(raft, sectorCount, dt);
+    this.updateChaseCamera(raft, dt);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -260,7 +258,7 @@ export class BoatWorldRenderer {
 
     const mapDef: GameMapDef = getMapById(mapId);
     this.scene.background = new THREE.Color(mapDef.theme.skyColor);
-    this.scene.fog = new THREE.Fog(mapDef.theme.fogColor, 48, 175);
+    this.scene.fog = new THREE.Fog(mapDef.theme.fogColor, 65, 230);
     (this.oceanMesh.material as THREE.MeshLambertMaterial).color.set(mapDef.theme.waterColor);
     this.renderer.setClearColor(mapDef.theme.skyColor);
 
@@ -285,7 +283,7 @@ export class BoatWorldRenderer {
         this.animalRigs.set(p.id, entry);
       }
 
-      entry.rig.root.position.set(p.localX, 0.16, p.localZ);
+      entry.rig.root.position.set(p.localX, 0.13, p.localZ);
       entry.rig.root.rotation.y = -p.localFacing;
       updateAnimalLabel(entry.rig, p.name, p.gas, p.isLocal, p.connected);
       animateAnimalRig(entry.rig, raftTime, p.moveSpeedNorm, p.isFarting, p.connected);
@@ -319,24 +317,24 @@ export class BoatWorldRenderer {
           raft.angle
         );
 
-        const emitX = raft.x + worldOffset.x - worldFacing.x * 0.45;
-        const emitZ = raft.z + worldOffset.z - worldFacing.z * 0.45;
+        const emitX = raft.x + worldOffset.x - worldFacing.x * 0.34;
+        const emitZ = raft.z + worldOffset.z - worldFacing.z * 0.34;
 
         this.spawnParticle(this.fartPool, {
-          x: emitX + (Math.random() - 0.5) * 0.22,
-          y: raft.y + 0.55 + (Math.random() - 0.5) * 0.14,
-          z: emitZ + (Math.random() - 0.5) * 0.22,
+          x: emitX + (Math.random() - 0.5) * 0.18,
+          y: raft.y + 0.4 + (Math.random() - 0.5) * 0.1,
+          z: emitZ + (Math.random() - 0.5) * 0.18,
           vx:
             raft.vx * 0.35 -
-            worldFacing.x * (4.6 + Math.random() * 2.1) +
-            (Math.random() - 0.5) * 0.9,
-          vy: 0.55 + Math.random() * 0.8,
+            worldFacing.x * (4.0 + Math.random() * 1.8) +
+            (Math.random() - 0.5) * 0.7,
+          vy: 0.45 + Math.random() * 0.65,
           vz:
             raft.vz * 0.35 -
-            worldFacing.z * (4.6 + Math.random() * 2.1) +
-            (Math.random() - 0.5) * 0.9,
-          maxAge: 0.52 + Math.random() * 0.26,
-          baseScale: 0.9 + Math.random() * 0.6
+            worldFacing.z * (4.0 + Math.random() * 1.8) +
+            (Math.random() - 0.5) * 0.7,
+          maxAge: 0.52 + Math.random() * 0.24,
+          baseScale: 0.8 + Math.random() * 0.55
         });
       }
     }
@@ -346,17 +344,17 @@ export class BoatWorldRenderer {
     if (this.splashEmitAccum >= splashThreshold) {
       this.splashEmitAccum = 0;
       const theta = Math.random() * Math.PI * 2;
-      const rx = Math.cos(theta) * (RAFT.radius + 0.18);
-      const rz = Math.sin(theta) * (RAFT.radius + 0.18);
+      const rx = Math.cos(theta) * (RAFT.radius + 0.14);
+      const rz = Math.sin(theta) * (RAFT.radius + 0.14);
       this.spawnParticle(this.splashPool, {
         x: raft.x + rx,
-        y: 0.04,
+        y: raft.y + 0.04,
         z: raft.z + rz,
-        vx: Math.cos(theta) * (0.9 + linearSpeed * 0.14) - raft.vx * 0.15,
-        vy: 1.25 + Math.min(2.4, (linearSpeed + spinSpeed * 2) * 0.22),
-        vz: Math.sin(theta) * (0.9 + linearSpeed * 0.14) - raft.vz * 0.15,
-        maxAge: 0.4 + Math.random() * 0.2,
-        baseScale: 0.75 + Math.min(0.85, linearSpeed * 0.08)
+        vx: Math.cos(theta) * (0.8 + linearSpeed * 0.12) - raft.vx * 0.15,
+        vy: 1.2 + Math.min(2.2, (linearSpeed + spinSpeed * 2) * 0.2),
+        vz: Math.sin(theta) * (0.8 + linearSpeed * 0.12) - raft.vz * 0.15,
+        maxAge: 0.38 + Math.random() * 0.2,
+        baseScale: 0.7 + Math.min(0.8, linearSpeed * 0.08)
       });
     }
 
@@ -395,7 +393,7 @@ export class BoatWorldRenderer {
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (!p.active) {
-        this.dummyObj.position.set(0, -100, 0);
+        this.dummyObj.position.set(0, -120, 0);
         this.dummyObj.scale.setScalar(0.001);
         this.dummyObj.updateMatrix();
         mesh.setMatrixAt(i, this.dummyObj.matrix);
@@ -405,7 +403,7 @@ export class BoatWorldRenderer {
       p.age += dt;
       if (p.age >= p.maxAge) {
         p.active = false;
-        this.dummyObj.position.set(0, -100, 0);
+        this.dummyObj.position.set(0, -120, 0);
         this.dummyObj.scale.setScalar(0.001);
         this.dummyObj.updateMatrix();
         mesh.setMatrixAt(i, this.dummyObj.matrix);
@@ -431,33 +429,31 @@ export class BoatWorldRenderer {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  private updateChaseCamera(raft: RaftState, sectorCount: number, dt: number): void {
+  private updateChaseCamera(raft: RaftState, dt: number): void {
     const cfg = this.cameraConfig;
-    // Dynamic framing scales gently for larger crews and landscape smartphone screens
-    const crowdPullback = Math.max(0, sectorCount - 2) * 0.42;
-    const boatScaleFactor = RAFT.radius / 5.4;
-    const aspectBonus = this.camera.aspect > 1.75 ? 1.5 : 0;
-    const effectiveDist = (cfg.distance + crowdPullback + aspectBonus) * boatScaleFactor;
-    const effectiveHeight = (cfg.height + crowdPullback * 0.65) * boatScaleFactor;
+    const aspectBonus = this.camera.aspect > 1.75 ? 1.8 : 0;
+    const effectiveDist = cfg.distance + aspectBonus;
+    const effectiveHeight = cfg.height;
 
     if (Math.abs(this.camera.fov - cfg.fov) > 0.1) {
       this.camera.fov = cfg.fov;
       this.camera.updateProjectionMatrix();
     }
 
-    const lookAheadX = Math.max(-5.5, Math.min(5.5, raft.vx * cfg.lookAheadFactor));
-    const lookAheadZ = Math.max(-8.5, Math.min(4.0, raft.vz * cfg.lookAheadFactor));
+    const lookAheadX = Math.max(-7.5, Math.min(7.5, raft.vx * cfg.lookAheadFactor));
+    const lookAheadZ = Math.max(-10.5, Math.min(4.5, raft.vz * cfg.lookAheadFactor));
 
-    const desiredX = raft.x + lookAheadX * 0.45;
+    // Place camera behind & high above; look forward past the boat so boat sits in the lower-middle screen
+    const desiredX = raft.x + lookAheadX * 0.4;
     const desiredY = raft.y + effectiveHeight;
     const desiredZ = raft.z + effectiveDist + lookAheadZ * 0.25;
 
     const desiredTargetX = raft.x + lookAheadX;
-    const desiredTargetY = raft.y + 0.55;
-    const desiredTargetZ = raft.z - 5.2 + lookAheadZ;
+    const desiredTargetY = raft.y + 0.4;
+    const desiredTargetZ = raft.z - cfg.forwardTargetOffset + lookAheadZ;
 
-    const smoothPos = 1 - Math.exp(-5.5 * dt);
-    const smoothTarget = 1 - Math.exp(-7.0 * dt);
+    const smoothPos = 1 - Math.exp(-5.0 * dt);
+    const smoothTarget = 1 - Math.exp(-6.5 * dt);
 
     this.cameraPos.x += (desiredX - this.cameraPos.x) * smoothPos;
     this.cameraPos.y += (desiredY - this.cameraPos.y) * smoothPos;

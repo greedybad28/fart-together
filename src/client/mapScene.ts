@@ -2,12 +2,16 @@ import * as THREE from 'three';
 import type { GameMapDef } from '../shared/maps.js';
 import {
   ObstacleDef,
+  evaluateBouncingBumper,
   evaluateDriftingCircle,
+  evaluateFallingRock,
+  evaluateMine,
   evaluateMovingBox,
   evaluateRotatingBar,
   evaluateSwingingPendulum,
   evaluateTimedGate
 } from '../shared/obstacles.js';
+import type { RiverWaypoint } from '../shared/river.js';
 
 interface DynamicObstacleUpdater {
   update: (timeSec: number) => void;
@@ -20,43 +24,154 @@ export interface MapSceneHandle {
 }
 
 const MATS = {
-  rock: new THREE.MeshLambertMaterial({ color: '#64748b' }),
-  log: new THREE.MeshLambertMaterial({ color: '#78350f' }),
-  logBand: new THREE.MeshLambertMaterial({ color: '#15803d' }),
-  bamboo: new THREE.MeshLambertMaterial({ color: '#65a30d' }),
-  paddle: new THREE.MeshLambertMaterial({ color: '#f43f5e' }),
-  paddleHub: new THREE.MeshLambertMaterial({ color: '#facc15' }),
-  poolBarrier: new THREE.MeshLambertMaterial({ color: '#ec4899' }),
-  iceWall: new THREE.MeshLambertMaterial({ color: '#bae6fd' }),
-  iceberg: new THREE.MeshLambertMaterial({ color: '#e0f2fe' }),
-  iceFloe: new THREE.MeshLambertMaterial({ color: '#f8fafc' }),
-  shipwreck: new THREE.MeshLambertMaterial({ color: '#713f12' }),
-  barrel: new THREE.MeshLambertMaterial({ color: '#b45309' }),
-  debris: new THREE.MeshLambertMaterial({ color: '#92400e' }),
-  rope: new THREE.MeshLambertMaterial({ color: '#e7d3a1' }),
-  current: new THREE.MeshBasicMaterial({
-    color: '#7dd3fc',
-    transparent: true,
-    opacity: 0.42
-  }),
-  boost: new THREE.MeshBasicMaterial({
-    color: '#facc15',
-    transparent: true,
-    opacity: 0.72
-  }),
+  rock: new THREE.MeshLambertMaterial({ color: '#64748b', flatShading: true }),
+  cliff: new THREE.MeshLambertMaterial({ color: '#57534e', flatShading: true }),
+  arch: new THREE.MeshLambertMaterial({ color: '#78716c', flatShading: true }),
+  skull: new THREE.MeshLambertMaterial({ color: '#e7e5e4', flatShading: true }),
+  skullEye: new THREE.MeshBasicMaterial({ color: '#1c1917' }),
+  log: new THREE.MeshLambertMaterial({ color: '#78350f', flatShading: true }),
+  logBand: new THREE.MeshLambertMaterial({ color: '#16a34a', flatShading: true }),
+  bamboo: new THREE.MeshLambertMaterial({ color: '#84cc16', flatShading: true }),
+  warning: new THREE.MeshBasicMaterial({ color: '#ef4444' }),
+  paddle: new THREE.MeshLambertMaterial({ color: '#f43f5e', flatShading: true }),
+  paddleHub: new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true }),
+  poolBarrier: new THREE.MeshLambertMaterial({ color: '#ec4899', flatShading: true }),
+  platform: new THREE.MeshLambertMaterial({ color: '#38bdf8', flatShading: true }),
+  inflatable: new THREE.MeshLambertMaterial({ color: '#fb7185', flatShading: true }),
+  bumper: new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true }),
+  ramp: new THREE.MeshLambertMaterial({ color: '#f97316', flatShading: true }),
+  rampStripe: new THREE.MeshBasicMaterial({ color: '#fef08a' }),
+  shipwreck: new THREE.MeshLambertMaterial({ color: '#713f12', flatShading: true }),
+  sail: new THREE.MeshLambertMaterial({ color: '#fef3c7', flatShading: true, side: THREE.DoubleSide }),
+  barrel: new THREE.MeshLambertMaterial({ color: '#b45309', flatShading: true }),
+  debris: new THREE.MeshLambertMaterial({ color: '#92400e', flatShading: true }),
+  rope: new THREE.MeshLambertMaterial({ color: '#cbd5e1', flatShading: true }),
+  mineBody: new THREE.MeshLambertMaterial({ color: '#1e293b', flatShading: true }),
+  mineSpike: new THREE.MeshLambertMaterial({ color: '#ef4444', flatShading: true }),
+  fallingRock: new THREE.MeshLambertMaterial({ color: '#57534e', flatShading: true }),
+  current: new THREE.MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.44 }),
+  waterfall: new THREE.MeshBasicMaterial({ color: '#e0f2fe', transparent: true, opacity: 0.68 }),
+  boost: new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.78 }),
+  wave: new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.58 }),
   whirlpoolOuter: new THREE.MeshBasicMaterial({
     color: '#99f6e4',
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.58,
     side: THREE.DoubleSide
   }),
   whirlpoolInner: new THREE.MeshBasicMaterial({
-    color: '#0d9488',
+    color: '#0f766e',
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.78,
     side: THREE.DoubleSide
   })
 };
+
+function buildCorridorMeshes(
+  waypoints: readonly RiverWaypoint[],
+  waterMat: THREE.Material,
+  bankMat: THREE.Material,
+  cliffMat: THREE.Material,
+  foamMat: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
+): THREE.Group {
+  const group = new THREE.Group();
+  const waterPos: number[] = [];
+  const bankPos: number[] = [];
+  const cliffPos: number[] = [];
+  const foamPos: number[] = [];
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.max(0.1, Math.hypot(dx, dz));
+    // Perpendicular horizontal right vector in XZ
+    const rx = -dz / len;
+    const rz = dx / len;
+
+    const aL = { x: a.x - rx * a.halfWidth, z: a.z - rz * a.halfWidth };
+    const aR = { x: a.x + rx * a.halfWidth, z: a.z + rz * a.halfWidth };
+    const bL = { x: b.x - rx * b.halfWidth, z: b.z - rz * b.halfWidth };
+    const bR = { x: b.x + rx * b.halfWidth, z: b.z + rz * b.halfWidth };
+
+    // Water surface quad (facing +Y)
+    waterPos.push(
+      aL.x, a.y - 0.12, aL.z,
+      aR.x, a.y - 0.12, aR.z,
+      bR.x, b.y - 0.12, bR.z,
+      aL.x, a.y - 0.12, aL.z,
+      bR.x, b.y - 0.12, bR.z,
+      bL.x, b.y - 0.12, bL.z
+    );
+
+    // Shoreline white foam strips along both edges
+    const foamW = 1.1;
+    const aLf = { x: aL.x + rx * foamW, z: aL.z + rz * foamW };
+    const bLf = { x: bL.x + rx * foamW, z: bL.z + rz * foamW };
+    const aRf = { x: aR.x - rx * foamW, z: aR.z - rz * foamW };
+    const bRf = { x: bR.x - rx * foamW, z: bR.z - rz * foamW };
+
+    foamPos.push(
+      aL.x, a.y - 0.08, aL.z, aLf.x, a.y - 0.08, aLf.z, bLf.x, b.y - 0.08, bLf.z,
+      aL.x, a.y - 0.08, aL.z, bLf.x, b.y - 0.08, bLf.z, bL.x, b.y - 0.08, bL.z,
+      aRf.x, a.y - 0.08, aRf.z, aR.x, a.y - 0.08, aR.z, bR.x, b.y - 0.08, bR.z,
+      aRf.x, a.y - 0.08, aRf.z, bR.x, b.y - 0.08, bR.z, bRf.x, b.y - 0.08, bRf.z
+    );
+
+    // Raised flat-shaded terrain banks + outer chunky cliff ridge
+    const bankOuter = 18;
+    const aLo = { x: aL.x - rx * bankOuter, z: aL.z - rz * bankOuter };
+    const bLo = { x: bL.x - rx * bankOuter, z: bL.z - rz * bankOuter };
+    const aRo = { x: aR.x + rx * bankOuter, z: aR.z + rz * bankOuter };
+    const bRo = { x: bR.x + rx * bankOuter, z: bR.z + rz * bankOuter };
+
+    const hBankA = a.y + 1.0;
+    const hBankB = b.y + 1.0;
+    const hWaterA = a.y - 0.4;
+    const hWaterB = b.y - 0.4;
+
+    // Left bank top & inner wall
+    bankPos.push(
+      aLo.x, hBankA, aLo.z, aL.x, hBankA, aL.z, bL.x, hBankB, bL.z,
+      aLo.x, hBankA, aLo.z, bL.x, hBankB, bL.z, bLo.x, hBankB, bLo.z,
+      aL.x, hWaterA, aL.z, aL.x, hBankA, aL.z, bL.x, hBankB, bL.z,
+      aL.x, hWaterA, aL.z, bL.x, hBankB, bL.z, bL.x, hWaterB, bL.z
+    );
+    // Right bank top & inner wall
+    bankPos.push(
+      aR.x, hBankA, aR.z, aRo.x, hBankA, aRo.z, bRo.x, hBankB, bRo.z,
+      aR.x, hBankA, aR.z, bRo.x, hBankB, bRo.z, bR.x, hBankB, bR.z,
+      aR.x, hBankA, aR.z, aR.x, hWaterA, aR.z, bR.x, hWaterB, bR.z,
+      aR.x, hBankA, aR.z, bR.x, hWaterB, bR.z, bR.x, hBankB, bR.z
+    );
+
+    // Outer stepped cliff walls
+    const cliffH = 5.5;
+    cliffPos.push(
+      aLo.x, hBankA, aLo.z, bLo.x, hBankB, bLo.z, bLo.x, hBankB + cliffH, bLo.z,
+      aLo.x, hBankA, aLo.z, bLo.x, hBankB + cliffH, bLo.z, aLo.x, hBankA + cliffH, aLo.z,
+      aRo.x, hBankA + cliffH, aRo.z, bRo.x, hBankB + cliffH, bRo.z, bRo.x, hBankB, bRo.z,
+      aRo.x, hBankA + cliffH, aRo.z, bRo.x, hBankB, bRo.z, aRo.x, hBankA, aRo.z
+    );
+  }
+
+  const addRibbon = (verts: number[], mat: THREE.Material) => {
+    const geo = trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat);
+    group.add(mesh);
+  };
+
+  addRibbon(waterPos, waterMat);
+  addRibbon(bankPos, bankMat);
+  addRibbon(cliffPos, cliffMat);
+  addRibbon(foamPos, foamMat);
+
+  return group;
+}
 
 export function createMapScene(map: GameMapDef): MapSceneHandle {
   const group = new THREE.Group();
@@ -69,59 +184,76 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
     return g;
   };
 
-  // 1. Riverbanks flanking the playable river corridor
-  const bankWidth = 28;
-  const courseLen = Math.abs(map.finishZ - map.startZ) + 70;
-  const bankCenterZ = (map.startZ + map.finishZ) * 0.5 - 6;
-  const bankGeo = trackGeo(new THREE.BoxGeometry(bankWidth, 1.4, courseLen));
-  const bankMat = new THREE.MeshLambertMaterial({ color: map.theme.bankColor });
+  const waterMat = new THREE.MeshLambertMaterial({
+    color: map.theme.waterColor,
+    flatShading: true,
+    side: THREE.DoubleSide
+  });
+  const bankMat = new THREE.MeshLambertMaterial({
+    color: map.theme.bankColor,
+    flatShading: true,
+    side: THREE.DoubleSide
+  });
+  const cliffMat = new THREE.MeshLambertMaterial({
+    color: map.theme.cliffColor,
+    flatShading: true,
+    side: THREE.DoubleSide
+  });
+  const foamMat = new THREE.MeshBasicMaterial({
+    color: '#e0f2fe',
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide
+  });
 
-  for (const side of [-1, 1]) {
-    const bank = new THREE.Mesh(bankGeo, bankMat);
-    bank.position.set(side * (map.riverHalfWidth + bankWidth * 0.5), 0.15, bankCenterZ);
-    group.add(bank);
+  // 1. Curved river spine + elevated slides/waterfalls + banks
+  group.add(buildCorridorMeshes(map.waypoints, waterMat, bankMat, cliffMat, foamMat, trackGeo));
+  if (map.shortcutWaypoints) {
+    group.add(
+      buildCorridorMeshes(map.shortcutWaypoints, waterMat, bankMat, cliffMat, foamMat, trackGeo)
+    );
   }
 
-  // 2. Repeated shoreline scenery via InstancedMesh (mobile-optimized low draw calls)
+  // 2. Repeated InstancedMesh scenery along the curved riverbanks
   buildInstancedScenery(group, map, trackGeo);
 
   // 3. Start gate, ordered checkpoints, and Finish gate
-  const postGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.48, 5.4, 8));
-  const startMat = new THREE.MeshLambertMaterial({ color: '#f8fafc' });
-  const finishMat = new THREE.MeshLambertMaterial({ color: '#22c55e' });
-  const bannerMat = new THREE.MeshLambertMaterial({ color: '#facc15' });
+  const postGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.5, 5.6, 7));
+  const startMat = new THREE.MeshLambertMaterial({ color: '#f8fafc', flatShading: true });
+  const finishMat = new THREE.MeshLambertMaterial({ color: '#22c55e', flatShading: true });
+  const goldMat = new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true });
 
   for (const side of [-1, 1]) {
     const startPost = new THREE.Mesh(postGeo, startMat);
-    startPost.position.set(side * (map.riverHalfWidth - 2), 2.4, map.startZ + 4);
+    startPost.position.set(side * 16, 2.5, map.startZ + 4);
     group.add(startPost);
 
     const finishPost = new THREE.Mesh(postGeo, finishMat);
-    finishPost.position.set(side * map.finishRadius, 2.7, map.finishZ);
+    finishPost.position.set(map.finishX + side * map.finishRadius, map.finishY + 2.8, map.finishZ);
     group.add(finishPost);
   }
 
-  const bannerGeo = trackGeo(new THREE.BoxGeometry(map.finishRadius * 2 + 1.2, 1.2, 0.7));
-  const finishBanner = new THREE.Mesh(bannerGeo, bannerMat);
-  finishBanner.position.set(0, 5.4, map.finishZ);
+  const bannerGeo = trackGeo(new THREE.BoxGeometry(map.finishRadius * 2 + 1.4, 1.4, 0.8));
+  const finishBanner = new THREE.Mesh(bannerGeo, goldMat);
+  finishBanner.position.set(map.finishX, map.finishY + 5.6, map.finishZ);
   group.add(finishBanner);
 
   const finishRingGeo = trackGeo(
-    new THREE.RingGeometry(map.finishRadius - 0.55, map.finishRadius, 36)
+    new THREE.RingGeometry(map.finishRadius - 0.6, map.finishRadius, 32)
   );
   finishRingGeo.rotateX(-Math.PI / 2);
   const finishRingMat = new THREE.MeshBasicMaterial({
     color: '#4ade80',
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.72
+    opacity: 0.78
   });
   const finishRing = new THREE.Mesh(finishRingGeo, finishRingMat);
-  finishRing.position.set(0, -0.04, map.finishZ);
+  finishRing.position.set(map.finishX, map.finishY - 0.02, map.finishZ);
   group.add(finishRing);
 
-  const cpBuoyGeo = trackGeo(new THREE.CylinderGeometry(0.38, 0.46, 1.5, 8));
-  const cpRingGeo = trackGeo(new THREE.RingGeometry(7.2, 8.0, 28));
+  const cpBuoyGeo = trackGeo(new THREE.CylinderGeometry(0.4, 0.5, 1.6, 7));
+  const cpRingGeo = trackGeo(new THREE.RingGeometry(6.8, 7.6, 24));
   cpRingGeo.rotateX(-Math.PI / 2);
 
   for (const cp of map.checkpoints) {
@@ -129,16 +261,16 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
       color: '#facc15',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.55
+      opacity: 0.6
     });
     const ring = new THREE.Mesh(cpRingGeo, ringMat);
-    ring.position.set(cp.x, -0.05, cp.z);
+    ring.position.set(cp.x, cp.y - 0.03, cp.z);
     group.add(ring);
     checkpointRings.push(ring);
 
     for (const side of [-1, 1]) {
-      const b = new THREE.Mesh(cpBuoyGeo, bannerMat);
-      b.position.set(cp.x + side * cp.radius * 0.9, 0.45, cp.z);
+      const b = new THREE.Mesh(cpBuoyGeo, goldMat);
+      b.position.set(cp.x + side * cp.radius * 0.85, cp.y + 0.45, cp.z);
       group.add(b);
     }
   }
@@ -156,13 +288,13 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
       const mat = checkpointRings[i].material as THREE.MeshBasicMaterial;
       if (i < checkpointIndex) {
         mat.color.set('#22c55e');
-        mat.opacity = 0.75;
+        mat.opacity = 0.78;
       } else if (i === checkpointIndex) {
         mat.color.set('#facc15');
-        mat.opacity = 0.65;
+        mat.opacity = 0.7;
       } else {
         mat.color.set('#94a3b8');
-        mat.opacity = 0.28;
+        mat.opacity = 0.3;
       }
     }
   };
@@ -181,60 +313,91 @@ function buildInstancedScenery(
   map: GameMapDef,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
 ): void {
-  const countPerSide = 16;
-  const total = countPerSide * 2;
+  const samplesPerSegment = 4;
+  const maxItems = (map.waypoints.length - 1) * samplesPerSegment * 2;
 
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.48, 3.2, 6));
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.35, 0.55, 3.8, 6));
   const crownGeo = trackGeo(
-    map.theme.sceneryKind === 'arctic'
-      ? new THREE.ConeGeometry(1.7, 3.8, 7)
-      : map.theme.sceneryKind === 'waterpark'
-      ? new THREE.ConeGeometry(2.1, 1.3, 8)
-      : new THREE.DodecahedronGeometry(1.65, 0)
+    map.theme.sceneryKind === 'waterpark'
+      ? new THREE.ConeGeometry(2.3, 1.4, 7)
+      : new THREE.DodecahedronGeometry(2.0, 0)
   );
+  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1.7, 0));
 
   const trunkMat = new THREE.MeshLambertMaterial({
-    color: map.theme.sceneryKind === 'waterpark' ? '#f8fafc' : '#78350f'
+    color: map.theme.sceneryKind === 'waterpark' ? '#f8fafc' : '#78350f',
+    flatShading: true
   });
   const crownMat = new THREE.MeshLambertMaterial({
     color:
-      map.theme.sceneryKind === 'arctic'
-        ? '#0f766e'
-        : map.theme.sceneryKind === 'waterpark'
+      map.theme.sceneryKind === 'waterpark'
         ? '#f43f5e'
         : map.theme.sceneryKind === 'pirate'
         ? '#65a30d'
-        : '#16a34a'
+        : '#16a34a',
+    flatShading: true
+  });
+  const boulderMat = new THREE.MeshLambertMaterial({
+    color: map.theme.sceneryKind === 'waterpark' ? '#38bdf8' : '#78716c',
+    flatShading: true
   });
 
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, total);
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, total);
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, maxItems);
+  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, maxItems);
+  const boulders = new THREE.InstancedMesh(rockGeo, boulderMat, maxItems);
   const dummy = new THREE.Object3D();
 
   let idx = 0;
-  for (let i = 0; i < countPerSide; i++) {
-    const z = map.startZ + 8 - (i / (countPerSide - 1)) * (Math.abs(map.finishZ) + 18);
-    for (const side of [-1, 1]) {
-      const jitterX = ((i * 37) % 7) * 0.9;
-      const x = side * (map.riverHalfWidth + 3.2 + jitterX);
-      const scale = 0.85 + ((i * 13) % 5) * 0.14;
+  for (let i = 0; i < map.waypoints.length - 1; i++) {
+    const a = map.waypoints[i];
+    const b = map.waypoints[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.max(1, Math.hypot(dx, dz));
+    const rx = -dz / len;
+    const rz = dx / len;
 
-      dummy.position.set(x, 1.8 * scale, z);
-      dummy.scale.setScalar(scale);
-      dummy.rotation.y = (i * 1.1) % (Math.PI * 2);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(idx, dummy.matrix);
+    for (let s = 0; s < samplesPerSegment; s++) {
+      const t = (s + 0.5) / samplesPerSegment;
+      const cx = a.x + dx * t;
+      const cy = a.y + (b.y - a.y) * t;
+      const cz = a.z + dz * t;
+      const hw = a.halfWidth + (b.halfWidth - a.halfWidth) * t;
 
-      dummy.position.set(x, (map.theme.sceneryKind === 'waterpark' ? 3.5 : 3.9) * scale, z);
-      dummy.updateMatrix();
-      crowns.setMatrixAt(idx, dummy.matrix);
-      idx++;
+      for (const side of [-1, 1]) {
+        const offset = hw + 4.5 + ((idx * 19) % 7);
+        const px = cx + side * rx * offset;
+        const pz = cz + side * rz * offset;
+        const sc = 0.9 + ((idx * 11) % 5) * 0.16;
+
+        dummy.position.set(px, cy + 2.4 * sc, pz);
+        dummy.scale.setScalar(sc);
+        dummy.rotation.y = (idx * 1.3) % (Math.PI * 2);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(
+          px,
+          cy + (map.theme.sceneryKind === 'waterpark' ? 4.4 : 4.9) * sc,
+          pz
+        );
+        dummy.updateMatrix();
+        crowns.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(px - side * rx * 2.4, cy + 1.2, pz - side * rz * 2.4);
+        dummy.scale.set(sc * 1.1, sc * 0.75, sc);
+        dummy.updateMatrix();
+        boulders.setMatrixAt(idx, dummy.matrix);
+
+        idx++;
+      }
     }
   }
 
   trunks.instanceMatrix.needsUpdate = true;
   crowns.instanceMatrix.needsUpdate = true;
-  group.add(trunks, crowns);
+  boulders.instanceMatrix.needsUpdate = true;
+  group.add(trunks, crowns, boulders);
 }
 
 function buildObstacleVisual(
@@ -243,46 +406,103 @@ function buildObstacleVisual(
   updaters: DynamicObstacleUpdater[],
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
 ): void {
+  const baseY = obs.type === 'swinging_pendulum' ? (obs.pivotY ?? 0) : (obs.y ?? 0);
+
   if (obs.type === 'static_box') {
     const mat =
-      obs.kind === 'ice_wall'
-        ? MATS.iceWall
+      obs.kind === 'cliff'
+        ? MATS.cliff
         : obs.kind === 'pool_barrier'
         ? MATS.poolBarrier
         : obs.kind === 'shipwreck'
         ? MATS.shipwreck
         : MATS.rock;
-    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.width, 2.2, obs.depth)), mat);
-    mesh.position.set(obs.x, 0.7, obs.z);
+    const h = obs.kind === 'cliff' ? 5.2 : obs.kind === 'shipwreck' ? 3.2 : 2.4;
+    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.width, h, obs.depth)), mat);
+    mesh.position.set(obs.x, baseY + h * 0.35, obs.z);
     mesh.rotation.y = obs.angle ?? 0;
     group.add(mesh);
+
+    if (obs.kind === 'shipwreck') {
+      const mast = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.28, 5.5, 6)), MATS.log);
+      mast.position.set(obs.x, baseY + 3.4, obs.z);
+      mast.rotation.z = 0.25;
+      const sail = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.2, 3.0)), MATS.sail);
+      sail.position.set(obs.x + 0.6, baseY + 4.4, obs.z);
+      sail.rotation.y = obs.angle ?? 0;
+      group.add(mast, sail);
+    }
     return;
   }
 
   if (obs.type === 'static_circle') {
+    const mat = obs.kind === 'bamboo_gate' ? MATS.bamboo : MATS.rock;
     const mesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius, 2.2, 12)),
-      MATS.rock
+      trackGeo(new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius, 2.6, 7)),
+      mat
     );
-    mesh.position.set(obs.x, 0.65, obs.z);
+    mesh.position.set(obs.x, baseY + 0.8, obs.z);
     group.add(mesh);
+    return;
+  }
+
+  if (obs.type === 'archway') {
+    const archGroup = new THREE.Group();
+    archGroup.position.set(obs.x, baseY, obs.z);
+    archGroup.rotation.y = obs.angle ?? 0;
+
+    const halfOpen = obs.openingWidth * 0.5;
+    const pillarOffset = halfOpen + obs.pillarWidth * 0.5;
+    const pillarGeo = trackGeo(new THREE.BoxGeometry(obs.pillarWidth, 7.2, obs.depth));
+    const mat = obs.kind === 'skull_cave' ? MATS.cliff : MATS.arch;
+
+    for (const side of [-1, 1]) {
+      const p = new THREE.Mesh(pillarGeo, mat);
+      p.position.set(side * pillarOffset, 3.2, 0);
+      archGroup.add(p);
+    }
+
+    const spanW = obs.openingWidth + obs.pillarWidth * 2;
+    const lintel = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(spanW, 2.6, obs.depth + 0.6)),
+      mat
+    );
+    lintel.position.set(0, 7.5, 0);
+    archGroup.add(lintel);
+
+    if (obs.kind === 'skull_cave') {
+      const cranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(3.4, 0)), MATS.skull);
+      cranium.scale.set(1.25, 1.0, 0.85);
+      cranium.position.set(0, 8.8, 0.6);
+      archGroup.add(cranium);
+
+      const eyeGeo = trackGeo(new THREE.SphereGeometry(0.75, 7, 7));
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, MATS.skullEye);
+        eye.position.set(side * 1.4, 9.0, 2.8);
+        archGroup.add(eye);
+      }
+    }
+
+    group.add(archGroup);
     return;
   }
 
   if (obs.type === 'rotating_bar') {
     const barGroup = new THREE.Group();
-    barGroup.position.set(obs.x, 0.45, obs.z);
+    barGroup.position.set(obs.x, baseY + 0.35, obs.z);
 
     if (obs.kind === 'log') {
       const logGeo = trackGeo(
-        new THREE.CylinderGeometry(obs.thickness * 0.5, obs.thickness * 0.5, obs.length, 10)
+        new THREE.CylinderGeometry(obs.thickness * 0.5, obs.thickness * 0.5, obs.length, 8)
       );
       logGeo.rotateZ(Math.PI / 2);
-      const logMesh = new THREE.Mesh(logGeo, MATS.log);
-      barGroup.add(logMesh);
+      barGroup.add(new THREE.Mesh(logGeo, MATS.log));
 
-      const mossGeo = trackGeo(new THREE.BoxGeometry(obs.length * 0.35, obs.thickness * 0.9, obs.thickness * 1.04));
-      const moss = new THREE.Mesh(mossGeo, MATS.logBand);
+      const moss = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(obs.length * 0.35, obs.thickness * 0.9, obs.thickness * 1.05)),
+        MATS.logBand
+      );
       barGroup.add(moss);
     } else {
       const blade = new THREE.Mesh(
@@ -290,7 +510,7 @@ function buildObstacleVisual(
         MATS.paddle
       );
       const hub = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(1.1, 1.1, 1.5, 12)),
+        trackGeo(new THREE.CylinderGeometry(1.0, 1.0, 1.5, 10)),
         MATS.paddleHub
       );
       barGroup.add(blade, hub);
@@ -299,25 +519,27 @@ function buildObstacleVisual(
     group.add(barGroup);
     updaters.push({
       update: (t) => {
-        const evaluated = evaluateRotatingBar(obs, t);
-        barGroup.rotation.y = evaluated.angle;
+        barGroup.rotation.y = evaluateRotatingBar(obs, t).angle;
       }
     });
     return;
   }
 
   if (obs.type === 'moving_box') {
-    const mat = obs.kind === 'iceberg' ? MATS.iceberg : MATS.poolBarrier;
-    const height = obs.kind === 'iceberg' ? 2.5 : 1.7;
-    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.width, height, obs.depth)), mat);
-    mesh.position.set(obs.x, height * 0.35, obs.z);
+    const mat =
+      obs.kind === 'log'
+        ? MATS.log
+        : obs.kind === 'platform'
+        ? MATS.platform
+        : MATS.poolBarrier;
+    const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.width, 1.8, obs.depth)), mat);
+    mesh.position.set(obs.x, baseY + 0.5, obs.z);
     group.add(mesh);
 
     updaters.push({
       update: (t) => {
         const evaluated = evaluateMovingBox(obs, t);
-        mesh.position.x = evaluated.x;
-        mesh.position.z = evaluated.z;
+        mesh.position.set(evaluated.x, evaluated.y + 0.5, evaluated.z);
       }
     });
     return;
@@ -326,57 +548,57 @@ function buildObstacleVisual(
   if (obs.type === 'swinging_pendulum') {
     const rig = new THREE.Group();
     const beam = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(obs.armLength * 2.2, 0.5, 0.5)),
+      trackGeo(new THREE.BoxGeometry(obs.armLength * 2.1, 0.5, 0.5)),
       MATS.shipwreck
     );
-    beam.position.set(obs.pivotX, 8.2, obs.pivotZ);
+    beam.position.set(obs.pivotX, baseY + 8.4, obs.pivotZ);
     rig.add(beam);
 
-    const ropePivot = new THREE.Group();
-    ropePivot.position.set(obs.pivotX, 8.0, obs.pivotZ);
-
     const ropeMesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 7.2, 6)),
+      trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 7.2, 6)),
       MATS.rope
     );
-    ropeMesh.position.y = -3.6;
-    ropePivot.add(ropeMesh);
+    ropeMesh.position.set(obs.pivotX, baseY + 4.8, obs.pivotZ);
+    rig.add(ropeMesh);
 
-    const barrel = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius * 0.85, 2.4, 12)),
-      MATS.barrel
+    const mat = obs.kind === 'inflatable' ? MATS.inflatable : MATS.barrel;
+    const payload = new THREE.Mesh(
+      trackGeo(
+        obs.kind === 'inflatable'
+          ? new THREE.SphereGeometry(obs.radius, 10, 8)
+          : new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius * 0.85, 2.3, 10)
+      ),
+      mat
     );
-    barrel.position.y = -7.2;
-    ropePivot.add(barrel);
-
-    rig.add(ropePivot);
+    payload.position.set(obs.pivotX, baseY + 0.85, obs.pivotZ);
+    rig.add(payload);
     group.add(rig);
 
     updaters.push({
       update: (t) => {
         const evaluated = evaluateSwingingPendulum(obs, t);
-        barrel.position.x = evaluated.x - obs.pivotX;
-        barrel.position.y = -7.2 + Math.abs(Math.sin(evaluated.swingAngle)) * 0.8;
-        ropeMesh.position.x = barrel.position.x * 0.5;
-        ropeMesh.rotation.z = -evaluated.swingAngle * 0.7;
+        const dx = evaluated.x - obs.pivotX;
+        const lift = Math.abs(Math.sin(evaluated.swingAngle)) * 0.8;
+        payload.position.set(evaluated.x, baseY + 0.85 + lift, obs.pivotZ);
+        ropeMesh.position.set(obs.pivotX + dx * 0.5, baseY + 4.8 + lift * 0.5, obs.pivotZ);
+        ropeMesh.rotation.z = -evaluated.swingAngle * 0.65;
       }
     });
     return;
   }
 
   if (obs.type === 'drifting_circle') {
-    const mat = obs.kind === 'ice_floe' ? MATS.iceFloe : MATS.debris;
     const mesh = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(obs.radius, obs.radius * 0.9, 0.85, 10)),
-      mat
+      trackGeo(new THREE.CylinderGeometry(obs.radius, obs.radius * 0.9, 0.9, 9)),
+      obs.kind === 'barrel' ? MATS.barrel : MATS.debris
     );
-    mesh.position.set(obs.startX, 0.25, obs.z);
+    mesh.position.set(obs.startX, baseY + 0.25, obs.z);
     group.add(mesh);
 
     updaters.push({
       update: (t) => {
         const evaluated = evaluateDriftingCircle(obs, t);
-        mesh.position.x = evaluated.x;
+        mesh.position.set(evaluated.x, baseY + 0.25, evaluated.z);
         mesh.rotation.y = t * 0.9;
       }
     });
@@ -384,46 +606,154 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'timed_gate') {
-    const leftMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(obs.leafWidth, 2.0, obs.depth)),
-      MATS.bamboo
-    );
-    const rightMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(obs.leafWidth, 2.0, obs.depth)),
-      MATS.bamboo
-    );
-    leftMesh.position.y = 0.7;
-    rightMesh.position.y = 0.7;
-    group.add(leftMesh, rightMesh);
+    const mat =
+      obs.kind === 'pool_gate'
+        ? MATS.poolBarrier
+        : obs.kind === 'pirate_gate'
+        ? MATS.shipwreck
+        : MATS.bamboo;
+    const leftMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.leafWidth, 2.1, obs.depth)), mat);
+    const rightMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.leafWidth, 2.1, obs.depth)), mat);
+    const warnGeo = trackGeo(new THREE.SphereGeometry(0.42, 7, 7));
+    const leftWarn = new THREE.Mesh(warnGeo, MATS.warning);
+    const rightWarn = new THREE.Mesh(warnGeo, MATS.warning);
+    group.add(leftMesh, rightMesh, leftWarn, rightWarn);
 
     updaters.push({
       update: (t) => {
         const gate = evaluateTimedGate(obs, t);
-        leftMesh.position.set(gate.leftBox.x, 0.7, gate.leftBox.z);
-        rightMesh.position.set(gate.rightBox.x, 0.7, gate.rightBox.z);
+        leftMesh.position.set(gate.leftBox.x, baseY + 0.75, gate.leftBox.z);
+        rightMesh.position.set(gate.rightBox.x, baseY + 0.75, gate.rightBox.z);
+        leftWarn.position.set(gate.leftBox.x + obs.leafWidth * 0.42, baseY + 2.0, gate.leftBox.z);
+        rightWarn.position.set(gate.rightBox.x - obs.leafWidth * 0.42, baseY + 2.0, gate.rightBox.z);
       }
     });
+    return;
+  }
+
+  if (obs.type === 'bouncing_bumper') {
+    const mat = obs.kind === 'inflatable' ? MATS.inflatable : MATS.bumper;
+    const mesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(obs.radius, 12, 10)), mat);
+    mesh.scale.set(1, 0.78, 1);
+    group.add(mesh);
+
+    updaters.push({
+      update: (t) => {
+        const evaluated = evaluateBouncingBumper(obs, t);
+        mesh.position.set(evaluated.x, evaluated.y + 0.55, evaluated.z);
+      }
+    });
+    return;
+  }
+
+  if (obs.type === 'falling_rock') {
+    const rock = new THREE.Mesh(
+      trackGeo(new THREE.DodecahedronGeometry(obs.radius * 0.9, 0)),
+      MATS.fallingRock
+    );
+    const warnGeo = trackGeo(new THREE.RingGeometry(obs.radius * 0.55, obs.radius * 1.15, 20));
+    warnGeo.rotateX(-Math.PI / 2);
+    const warnMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide
+    });
+    const warnRing = new THREE.Mesh(warnGeo, warnMat);
+    warnRing.position.set(obs.x, baseY + 0.05, obs.z);
+    group.add(rock, warnRing);
+
+    updaters.push({
+      update: (t) => {
+        const evalRock = evaluateFallingRock(obs, t);
+        rock.position.set(evalRock.x, baseY + evalRock.dropHeight + 0.8, evalRock.z);
+        rock.rotation.x = t * 1.6;
+        rock.rotation.z = t * 1.1;
+        warnMat.opacity = evalRock.warningAlpha * 0.85;
+      }
+    });
+    return;
+  }
+
+  if (obs.type === 'mine') {
+    const mineGroup = new THREE.Group();
+    const sphere = new THREE.Mesh(
+      trackGeo(new THREE.IcosahedronGeometry(obs.radius * 0.75, 0)),
+      MATS.mineBody
+    );
+    const spike = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(obs.radius * 0.32, 7, 7)),
+      MATS.mineSpike
+    );
+    spike.position.y = obs.radius * 0.75;
+    mineGroup.add(sphere, spike);
+    group.add(mineGroup);
+
+    updaters.push({
+      update: (t) => {
+        const m = evaluateMine(obs, t);
+        mineGroup.position.set(m.x, m.y + 0.35, m.z);
+        mineGroup.rotation.y = t * 1.4;
+      }
+    });
+    return;
+  }
+
+  if (obs.type === 'ramp') {
+    // 3D wedge ramp sloping upward from +length/2 toward -length/2
+    const halfW = obs.width * 0.5;
+    const halfL = obs.length * 0.5;
+    const verts = [
+      // Sloped top deck
+      -halfW, 0, halfL, halfW, 0, halfL, halfW, obs.height, -halfL,
+      -halfW, 0, halfL, halfW, obs.height, -halfL, -halfW, obs.height, -halfL,
+      // Back vertical face
+      -halfW, 0, -halfL, -halfW, obs.height, -halfL, halfW, obs.height, -halfL,
+      -halfW, 0, -halfL, halfW, obs.height, -halfL, halfW, 0, -halfL
+    ];
+    const geo = trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.computeVertexNormals();
+    const rampMesh = new THREE.Mesh(geo, MATS.ramp);
+    rampMesh.position.set(obs.x, baseY - 0.1, obs.z);
+    rampMesh.rotation.y = obs.angle ?? 0;
+
+    const stripe = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(obs.width * 0.65, 0.12, 0.8)),
+      MATS.rampStripe
+    );
+    stripe.position.set(0, obs.height * 0.88, -halfL * 0.7);
+    rampMesh.add(stripe);
+    group.add(rampMesh);
     return;
   }
 
   if (obs.type === 'current_zone') {
     const zoneGeo = trackGeo(new THREE.PlaneGeometry(obs.width, obs.depth));
     zoneGeo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(zoneGeo, obs.kind === 'boost' ? MATS.boost : MATS.current);
-    mesh.position.set(obs.x, -0.06, obs.z);
+    const mat =
+      obs.kind === 'boost'
+        ? MATS.boost
+        : obs.kind === 'waterfall'
+        ? MATS.waterfall
+        : obs.kind === 'wave'
+        ? MATS.wave
+        : MATS.current;
+    const mesh = new THREE.Mesh(zoneGeo, mat);
+    mesh.position.set(obs.x, baseY - 0.04, obs.z);
     group.add(mesh);
     return;
   }
 
   if (obs.type === 'whirlpool') {
     const whirlGroup = new THREE.Group();
-    whirlGroup.position.set(obs.x, -0.04, obs.z);
+    whirlGroup.position.set(obs.x, baseY - 0.03, obs.z);
 
-    const outerGeo = trackGeo(new THREE.RingGeometry(obs.radius * 0.45, obs.radius * 0.95, 28));
+    const outerGeo = trackGeo(new THREE.RingGeometry(obs.radius * 0.45, obs.radius * 0.95, 24));
     outerGeo.rotateX(-Math.PI / 2);
     const outer = new THREE.Mesh(outerGeo, MATS.whirlpoolOuter);
 
-    const innerGeo = trackGeo(new THREE.RingGeometry(0.9, obs.radius * 0.42, 24));
+    const innerGeo = trackGeo(new THREE.RingGeometry(0.8, obs.radius * 0.42, 20));
     innerGeo.rotateX(-Math.PI / 2);
     const inner = new THREE.Mesh(innerGeo, MATS.whirlpoolInner);
     inner.position.y = 0.01;
@@ -433,7 +763,7 @@ function buildObstacleVisual(
 
     updaters.push({
       update: (t) => {
-        whirlGroup.rotation.y = t * obs.swirlDir * 2.4;
+        whirlGroup.rotation.y = t * obs.swirlDir * 2.5;
       }
     });
   }
