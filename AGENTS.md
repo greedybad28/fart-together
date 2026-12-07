@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Fart Together is a mobile-first, 3D browser multiplayer party game designed for friends playing over the same Wi-Fi LAN. Players share a single circular wooden boat divided dynamically into `360° / N` colored zones and propel it together through obstacle-filled river courses using directional fart propulsion.
+Fart Together is a mobile-first, 3D browser multiplayer party game designed for friends playing over the same Wi-Fi LAN. Players share a compact circular wooden boat (`BOAT_RADIUS = 3.2 m`) divided dynamically into `360° / N` colored zones and propel it down long winding river courses using directional fart propulsion.
 
 ## Commands
 
@@ -15,14 +15,14 @@ Fart Together is a mobile-first, 3D browser multiplayer party game designed for 
 ## Architectural Rules
 
 1. **Deterministic Shared Simulation (`src/shared/`)**:
-   - All gameplay-affecting movement, boat rigid-body physics, sector boundary clamping, obstacle motion, and collisions MUST live in `src/shared/` (`constants.ts`, `obstacles.ts`, `maps.ts`, `simulation.ts`) and stay deterministic across server (`60 Hz`) and client prediction.
+   - All gameplay-affecting movement, boat rigid-body physics, vertical ramp/waterfall airtime, sector clamping, river corridor containment (`river.ts`), obstacle motion (`obstacles.ts`), and map layouts (`maps.ts`) MUST live in `src/shared/` and stay deterministic across server (`60 Hz`) and client prediction.
    - Use `.js` extensions on all relative TypeScript imports so both Vite (`Bundler`) and Node (`NodeNext`) resolve modules cleanly.
 2. **Authoritative Server (`src/server/`)**:
    - Single HTTP + WebSocket (`/ws`) server on one port bound to `0.0.0.0`.
    - Never rely on external cloud services, databases, auth, or internet-dependent runtime assets.
    - Preserve `sessionId`-keyed player slots and sector assignments across temporary disconnects during `'racing'` / `'finished'`, and recalculate sectors on `'new_match'`.
-3. **Mobile-First Client (`src/client/`)**:
+3. **Mobile-First & Low-Poly Cartoon Aesthetic (`src/client/`)**:
    - Landscape-first, `viewport-fit=cover`, `env(safe-area-inset-*)`, `touch-action: none`, simultaneous multi-touch Pointer Events (`touchControls.ts`), and background-return auto-reconnect.
-   - Keep Three.js mobile-friendly: use `InstancedMesh` for repeated scenery/particles, avoid shadow maps and expensive water reflections, and preserve adaptive DPR scaling (`reportFps`).
+   - Maintain matte flat-shaded low-poly visuals (`MeshLambertMaterial` + `flatShading: true`), `InstancedMesh` for repeated scenery/particles, no shadow maps or glossy reflections, and adaptive DPR scaling (`reportFps`).
 4. **Verification**:
    - Always run `npm run typecheck && npm test` after changes and verify live multi-session browser gameplay when touching UI, rendering, or netcode.

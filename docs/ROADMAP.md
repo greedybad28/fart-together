@@ -2,14 +2,14 @@
 
 ## Completed Milestones
 
-- **Baseline LAN Prototype**: Single-port Node + `ws` host (`0.0.0.0:3000`), terminal & SVG QR joining, fixed 60 Hz simulation, CSP/reconciliation/interpolation, and multi-touch controls.
-- **Boat Redesign**: Circular 3D wooden boat (`boatMesh.ts`) with curved lathe hull, raised gunwale rim, plank floor, perimeter posts/lanterns, dynamic `360° / N` colored sectors, and matching collider bounds.
-- **Sustained Fart & Camera Upgrade**: 3x continuous fart duration (~8.3s), gradual gas regen without cooldown lockouts, richer `InstancedMesh` green fart plumes, wider elevated chase camera (`21.5 m` distance, `15.2 m` height, `58°` FOV) with velocity look-ahead and live playtest tuning.
-- **Reusable Moving Obstacles & 4 Playable Maps**: Authoritative obstacle physics (`rotating_bar`, `moving_box`, `swinging_pendulum`, `drifting_circle`, `timed_gate`, `current_zone`, `whirlpool`, `static_box/circle`) across **Tropical Trouble**, **Waterpark Chaos**, **Frozen Farts**, and **Pirate Panic**.
-- **Lobby Map Selection & Race Progression**: Host map selection with live previews/difficulty tags, sequential checkpoints, race progress bar & timer, map restart, and lobby return.
+1. **LAN Core**: Single-port HTTP + `ws` server (`0.0.0.0:3000`), offline terminal/SVG QR joining, 60 Hz fixed-timestep simulation, client-side prediction, reconciliation, and interpolation.
+2. **Compact 3D Boat & Character Scaling**: Reduced circular wooden boat to `BOAT_RADIUS = 3.2 m` (~40% diameter reduction), proportionally scaled animal characters (`0.62x`), preserved 2–8 player dynamic zones, and rebalanced mass, inertia, drag, and thrust.
+3. **12s / 6s Gas & Wider Camera**: Balanced continuous fart duration to ~12s with ~6s regeneration, and upgraded the chase camera (`25.0 m` distance, `18.8 m` height, `60°` FOV, `11.5 m` forward target offset) to frame the boat in the lower-middle third.
+4. **Winding River Physics & Reusable Obstacles**: Added curved multi-elevation river spines, hidden shortcut corridor support, jump ramps, falling rocks with warning rings, knockback cartoon mines, bouncing bumpers, swinging obstacles, rotating logs/paddles, periodic gates, currents, and whirlpools.
+5. **Three Full-Length Adventure Maps**: Implemented **Jungle Expedition** (18 sections), **Waterpark Mayhem** (19 sections), and **Pirate Panic** (20 sections) with 6–7 checkpoints each and verified passage traversability.
 
 ## Next Milestones
 
-1. **Mobile Web Audio**: Procedural fart, splash, gate, and finish SFX unlocked on first touch gesture.
-2. **Party Standings & Best Times**: Local session best race times per map and quick rematch voting.
-3. **Additional Maps & Hazards**: Wind gusts, whirlpool chains, and cooperative switch-gates.
+1. **Mobile Web Audio**: Procedural fart, mine boom, splash, ramp boost, and checkpoint SFX unlocked on first touch.
+2. **Session Leaderboard**: Track best completion times per map across local Wi-Fi rounds.
+3. **Visual Polish**: Optional animated cartoon water shader ripples and finish podium celebration.
