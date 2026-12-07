@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAMERA_DEFAULTS, CameraConfig, RAFT } from '../shared/constants.js';
+import { BuoySkinId, CAMERA_DEFAULTS, CameraConfig, RAFT } from '../shared/constants.js';
 import { GameMapDef, getMapById } from '../shared/maps.js';
 import type { RaftState } from '../shared/protocol.js';
 import { raftLocalToWorld } from '../shared/simulation.js';
@@ -49,6 +49,8 @@ export class BoatWorldRenderer {
   private readonly animalRigs = new Map<number, { key: string; rig: AnimalRig }>();
   private renderedSectorCount = -1;
   private renderedLocalSector = -1;
+  private renderedSectorKey = '';
+  private renderedSkin: BuoySkinId | '' = '';
 
   private readonly fartMesh: THREE.InstancedMesh;
   private readonly fartPool: ParticleItem[] = [];
@@ -209,6 +211,8 @@ export class BoatWorldRenderer {
     raft: RaftState,
     players: readonly RenderablePlayer[],
     mapId: string,
+    buoySkin: BuoySkinId,
+    invulnerableMs: number,
     checkpointIndex: number,
     sectorCount: number,
     localSectorIndex: number,
@@ -217,11 +221,32 @@ export class BoatWorldRenderer {
     this.resizeIfNeeded();
     this.syncActiveMap(mapId);
 
-    if (sectorCount !== this.renderedSectorCount || localSectorIndex !== this.renderedLocalSector) {
+    if (this.renderedSkin !== buoySkin) {
+      this.renderedSkin = buoySkin;
+      this.ringMesh.setSkin(buoySkin);
+    }
+
+    const activeSwimmers = players.filter((p) => !p.spectating);
+    const sectorColors: string[] = [];
+    for (let i = 0; i < sectorCount; i++) {
+      const occupant = activeSwimmers.find((p) => p.sectorIndex === i);
+      sectorColors.push(occupant ? occupant.color : '');
+    }
+    const sectorKey = `${sectorCount}|${localSectorIndex}|${sectorColors.join(',')}`;
+    if (
+      sectorCount !== this.renderedSectorCount ||
+      localSectorIndex !== this.renderedLocalSector ||
+      sectorKey !== this.renderedSectorKey
+    ) {
       this.renderedSectorCount = sectorCount;
       this.renderedLocalSector = localSectorIndex;
-      this.ringMesh.rebuildSectors(sectorCount, localSectorIndex);
+      this.renderedSectorKey = sectorKey;
+      this.ringMesh.rebuildSectors(sectorCount, localSectorIndex, sectorColors);
     }
+
+    // Subtle flash when ring is briefly invulnerable after taking collision damage
+    this.ringMesh.ringGroup.visible =
+      invulnerableMs <= 0 || Math.floor(raft.time * 16) % 2 === 0;
 
     this.ringRoot.position.set(raft.x, raft.y, raft.z);
     this.ringRoot.rotation.y = raft.angle;
@@ -238,8 +263,8 @@ export class BoatWorldRenderer {
 
     this.activeMapHandle?.update(raft.time, checkpointIndex);
 
-    this.syncPlayers(players, raft.time);
-    this.updateParticles(raft, players, linearSpeed, spinSpeed, dt);
+    this.syncPlayers(activeSwimmers, raft.time);
+    this.updateParticles(raft, activeSwimmers, linearSpeed, spinSpeed, dt);
     this.updateChaseCamera(raft, dt);
 
     this.renderer.render(this.scene, this.camera);
@@ -269,13 +294,13 @@ export class BoatWorldRenderer {
 
     for (const p of players) {
       activeIds.add(p.id);
-      const key = `${p.species}|${p.color}`;
+      const key = `${p.species}|${p.color}|${p.accessory}`;
       let entry = this.animalRigs.get(p.id);
       if (!entry || entry.key !== key) {
         if (entry) {
           this.playersGroup.remove(entry.rig.root);
         }
-        const rig = createAnimalRig(p.species, p.color, p.name, p.isLocal);
+        const rig = createAnimalRig(p.species, p.color, p.accessory, p.name, p.isLocal);
         this.playersGroup.add(rig.root);
         entry = { key, rig };
         this.animalRigs.set(p.id, entry);

@@ -1,6 +1,10 @@
 import { PLAYER_PHYSICS, RAFT } from './constants.js';
 import type { GameMapDef } from './maps.js';
-import { computeObstacleForces, resolveObstacleCollisions } from './obstacles.js';
+import {
+  CollisionOutcome,
+  computeObstacleForces,
+  resolveObstacleCollisionsDetailed
+} from './obstacles.js';
 import type { InputState, PlayerSimState, RaftState } from './protocol.js';
 import { applyRiverBankContainment, sampleRiverCorridors } from './river.js';
 
@@ -225,12 +229,12 @@ export function stepPlayerInSector(
   };
 }
 
-export function stepRaftPhysics(
+export function stepRaftPhysicsDetailed(
   prev: RaftState,
   players: readonly RaftForceSample[],
   dt: number,
   mapDef?: GameMapDef
-): RaftState {
+): CollisionOutcome {
   let totalForceX = 0;
   let totalForceZ = 0;
   let totalTorqueY = 0;
@@ -356,8 +360,17 @@ export function stepRaftPhysics(
   if (mapDef) {
     const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
     next = applyRiverBankContainment(next, updatedSample);
-    next = resolveObstacleCollisions(next, mapDef.obstacles, updatedSample.waterY);
+    return resolveObstacleCollisionsDetailed(next, mapDef.obstacles, updatedSample.waterY);
   }
 
-  return next;
+  return { raft: next, hitDamage: false, impactPoint: null };
+}
+
+export function stepRaftPhysics(
+  prev: RaftState,
+  players: readonly RaftForceSample[],
+  dt: number,
+  mapDef?: GameMapDef
+): RaftState {
+  return stepRaftPhysicsDetailed(prev, players, dt, mapDef).raft;
 }

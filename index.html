@@ -14,9 +14,13 @@
   <body>
     <canvas id="game-canvas"></canvas>
 
-    <div id="top-chrome">
+    <!-- In-Race / Countdown HUD -->
+    <div id="top-chrome" hidden>
       <header id="top-bar">
         <div id="hud" aria-live="polite">
+          <div class="hud-item lives-pill">
+            <span id="hud-lives" class="hud-value">♥♥♥</span>
+          </div>
           <div class="hud-item zone-pill">
             <span id="hud-color-dot" class="color-dot"></span>
             <span id="hud-zone" class="hud-value">Arc --</span>
@@ -36,28 +40,20 @@
             <span id="hud-ping" class="hud-value">-- ms</span>
           </div>
           <div class="hud-item">
-            <span class="hud-label">PLAYERS</span>
-            <span id="hud-players" class="hud-value">0 / 8</span>
+            <span class="hud-label">CREW</span>
+            <span id="hud-players" class="hud-value">0/8</span>
           </div>
           <div class="hud-item">
-            <span class="hud-label">SERVER</span>
+            <span class="hud-label">SRV</span>
             <span id="hud-tickrate" class="hud-value">-- Hz</span>
           </div>
         </div>
 
         <div id="top-actions">
-          <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
-            Start Race
-          </button>
           <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
           <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
-          <button id="camera-btn" class="pill-btn" type="button">Cam</button>
-          <button id="toggle-touch-btn" class="pill-btn" type="button" title="Toggle touch controls">
-            Touch UI
-          </button>
-          <button id="open-qr-btn" class="pill-btn pill-btn-accent" type="button">
-            Invite QR
-          </button>
+          <button id="settings-race-btn" class="pill-btn" type="button">Settings</button>
+          <button id="open-qr-race-btn" class="pill-btn pill-btn-accent" type="button">Invite</button>
         </div>
       </header>
 
@@ -71,22 +67,24 @@
         <span id="race-timer" class="race-stat">0.0s</span>
       </div>
 
-      <div id="lobby-map-strip" hidden>
-        <div class="lobby-strip-header">
-          <span id="lobby-selected-title" class="race-title">Cliffhanger</span>
-          <span id="lobby-selected-diff" class="diff-badge">Hard • 10–15 min</span>
-          <span id="lobby-host-note" class="lobby-note">22-Section Canyon River • Hang onto your ring arc!</span>
-        </div>
+      <div id="spectator-banner" class="toast-pill" hidden>
+        Spectating active race — you will join next round!
       </div>
     </div>
 
-    <div id="controls-hint">
-      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd> Move &amp; Aim</span>
+    <div id="toast-banner" hidden></div>
+
+    <div id="countdown-overlay" hidden>
+      <div id="countdown-number">3</div>
+    </div>
+
+    <div id="controls-hint" hidden>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd> Slide Arc &amp; Aim</span>
       <span><kbd>Space</kbd> Hold to Fart</span>
     </div>
 
     <div id="touch-controls" hidden>
-      <div id="joystick-zone" aria-label="Movement and orientation joystick">
+      <div id="joystick-zone" aria-label="Perimeter movement joystick">
         <div id="joystick-base">
           <div id="joystick-knob"></div>
         </div>
@@ -100,81 +98,341 @@
       </div>
     </div>
 
-    <div id="camera-overlay" class="overlay" hidden>
-      <div class="card compact-card">
-        <div class="card-header">
+    <!-- Screen 1: Main Menu -->
+    <div id="menu-screen" class="screen-overlay">
+      <div class="cartoon-panel menu-panel">
+        <div class="menu-header">
           <div>
-            <h2>Camera Tuning</h2>
-            <p class="subtitle">Playtest chase camera distance, height &amp; FOV</p>
+            <h1 class="game-title">FART TOGETHER</h1>
+            <p class="tagline">Cliffhanger Canyon • LAN Party Co-op</p>
           </div>
-          <button id="close-camera-btn" type="button" class="pill-btn">Close</button>
+          <div class="menu-header-btns">
+            <button id="howto-btn" type="button" class="cartoon-btn btn-sky">How to Play</button>
+            <button id="menu-settings-btn" type="button" class="cartoon-btn btn-slate">Settings</button>
+          </div>
         </div>
+
+        <div class="menu-grid">
+          <section class="cartoon-box">
+            <h2 class="section-heading">Your Swimmer</h2>
+            <label class="field-label" for="menu-nickname">Nickname</label>
+            <input
+              id="menu-nickname"
+              type="text"
+              maxlength="16"
+              placeholder="Enter nickname"
+              enterkeyhint="done"
+            />
+            <div class="custom-preview-row">
+              <span id="menu-avatar-badge" class="avatar-chip">Piggy</span>
+              <button id="menu-customize-btn" type="button" class="cartoon-btn btn-amber">
+                Customize Look
+              </button>
+            </div>
+
+            <div class="divider-line"></div>
+
+            <label class="field-label" for="menu-lobby-name">Lobby Name (Optional)</label>
+            <input
+              id="menu-lobby-name"
+              type="text"
+              maxlength="24"
+              placeholder="e.g. Sofa Squad"
+            />
+            <button id="create-lobby-btn" type="button" class="cartoon-btn btn-green btn-lg">
+              Create Lobby
+            </button>
+          </section>
+
+          <section class="cartoon-box">
+            <h2 class="section-heading">Join Friends</h2>
+            <label class="field-label" for="menu-room-code">Room Code</label>
+            <div class="join-row">
+              <input
+                id="menu-room-code"
+                type="text"
+                maxlength="6"
+                placeholder="ABCD"
+                class="code-input"
+              />
+              <button id="join-lobby-btn" type="button" class="cartoon-btn btn-blue">
+                Join
+              </button>
+            </div>
+            <p id="menu-error" class="error-text" hidden></p>
+
+            <div class="lobbies-header">
+              <span class="field-label">Active LAN Lobbies</span>
+              <button id="refresh-lobbies-btn" type="button" class="mini-btn">Refresh</button>
+            </div>
+            <div id="active-lobbies-list" class="lobbies-list"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 2: Party Lobby -->
+    <div id="lobby-screen" class="screen-overlay" hidden>
+      <div class="cartoon-panel lobby-panel">
+        <div class="lobby-top">
+          <div class="lobby-title-block">
+            <div class="lobby-name-row">
+              <h2 id="lobby-title" class="lobby-name">Party Lobby</h2>
+              <span id="lobby-code-badge" class="code-badge">----</span>
+            </div>
+            <div class="lobby-meta-row">
+              <span id="lobby-count-badge" class="meta-chip">1 / 8 Players</span>
+              <span id="lobby-ping-badge" class="meta-chip">Connected • -- ms</span>
+            </div>
+          </div>
+
+          <div class="lobby-top-actions">
+            <button id="lobby-invite-btn" type="button" class="cartoon-btn btn-sky">
+              Invite Friends
+            </button>
+            <button id="lobby-leave-btn" type="button" class="cartoon-btn btn-red">
+              Leave
+            </button>
+          </div>
+        </div>
+
+        <div class="lobby-body">
+          <!-- Roster -->
+          <section class="cartoon-box roster-box">
+            <div class="box-header-row">
+              <h3 class="section-heading">Crew Roster</h3>
+              <button id="lobby-customize-btn" type="button" class="mini-btn">
+                Customize Me
+              </button>
+            </div>
+            <div id="lobby-roster-list" class="roster-list"></div>
+          </section>
+
+          <!-- Map + Skin + Settings + Controls -->
+          <section class="cartoon-box lobby-side-box">
+            <div class="map-preview-card">
+              <div class="map-preview-top">
+                <strong>Cliffhanger</strong>
+                <span class="diff-badge">Hard • 10–15 min</span>
+              </div>
+              <p class="map-preview-desc">
+                22-section canyon river adventure. Hang onto your ring arc, dodge hammers &amp; mines, and protect your 3 shared lives!
+              </p>
+            </div>
+
+            <div>
+              <span class="field-label">Shared Buoy Skin <span id="skin-host-hint" class="muted-note"></span></span>
+              <div id="skin-selector" class="skin-grid"></div>
+            </div>
+
+            <div id="host-settings-box" class="host-settings-row">
+              <label class="inline-toggle">
+                <input id="setting-damage-chk" type="checkbox" checked />
+                <span>Obstacle Damage</span>
+              </label>
+              <label class="inline-select">
+                <span>Lives:</span>
+                <select id="setting-lives-sel">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3" selected>3</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+            </div>
+
+            <p id="lobby-status-text" class="lobby-status"></p>
+            <p id="lobby-error" class="error-text" hidden></p>
+
+            <div class="lobby-cta-row">
+              <button id="ready-btn" type="button" class="cartoon-btn btn-amber btn-lg">
+                Ready Up!
+              </button>
+              <button id="start-game-btn" type="button" class="cartoon-btn btn-green btn-lg" hidden>
+                Start Game
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 3: Post-Game Summary -->
+    <div id="postgame-screen" class="screen-overlay" hidden>
+      <div class="cartoon-panel postgame-panel">
+        <div class="postgame-header">
+          <div>
+            <h2 id="postgame-title" class="game-title">RACE COMPLETE!</h2>
+            <p id="postgame-subtitle" class="tagline">Cliffhanger Results</p>
+          </div>
+          <span id="postgame-host-badge" class="code-badge">Host Controls</span>
+        </div>
+
+        <div class="stats-summary-grid">
+          <div class="stat-tile">
+            <span class="stat-label">Time</span>
+            <strong id="stat-time" class="stat-val">--</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Checkpoints</span>
+            <strong id="stat-cp" class="stat-val">0 / 8</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Distance</span>
+            <strong id="stat-dist" class="stat-val">0 m</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Lives Left</span>
+            <strong id="stat-lives" class="stat-val">3 / 3</strong>
+          </div>
+        </div>
+
+        <div id="postgame-players-list" class="postgame-players"></div>
+
+        <div id="postgame-skin-row" class="postgame-skin-row" hidden>
+          <span class="field-label">Swap Buoy Skin:</span>
+          <div id="postgame-skin-pills" class="skin-pills-inline"></div>
+        </div>
+
+        <div class="postgame-actions">
+          <button id="postgame-play-again-btn" type="button" class="cartoon-btn btn-green btn-lg" hidden>
+            Play Again
+          </button>
+          <button id="postgame-lobby-btn" type="button" class="cartoon-btn btn-amber btn-lg" hidden>
+            Return to Lobby
+          </button>
+          <button id="postgame-leave-btn" type="button" class="cartoon-btn btn-red">
+            Leave Party
+          </button>
+        </div>
+        <p id="postgame-wait-note" class="lobby-status" hidden>
+          Waiting for party host to restart or return to lobby...
+        </p>
+      </div>
+    </div>
+
+    <!-- Customize Modal -->
+    <div id="customize-modal" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card">
+        <div class="box-header-row">
+          <h2 class="section-heading">Customize Swimmer</h2>
+          <button id="close-customize-btn" type="button" class="mini-btn">Done</button>
+        </div>
+
+        <label class="field-label" for="cust-name-input">Nickname</label>
+        <input id="cust-name-input" type="text" maxlength="16" placeholder="Nickname" />
+
+        <span class="field-label">Animal Character</span>
+        <div id="cust-species-grid" class="chip-grid"></div>
+
+        <span class="field-label">Arc &amp; Swimmer Colour</span>
+        <div id="cust-color-grid" class="color-grid"></div>
+
+        <span class="field-label">Accessory</span>
+        <div id="cust-acc-grid" class="chip-grid"></div>
+      </div>
+    </div>
+
+    <!-- Confirm Host Transfer Modal -->
+    <div id="confirm-host-modal" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card compact-modal">
+        <h2 class="section-heading">Transfer Party Host?</h2>
+        <p id="confirm-host-text" class="subtitle-text">
+          Make this player the new party host? You will lose host controls.
+        </p>
+        <div class="modal-btn-row">
+          <button id="cancel-host-btn" type="button" class="cartoon-btn btn-slate">Cancel</button>
+          <button id="confirm-host-btn" type="button" class="cartoon-btn btn-amber">Make Host</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- How To Play Modal -->
+    <div id="howto-modal" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card">
+        <div class="box-header-row">
+          <h2 class="section-heading">How to Play</h2>
+          <button id="close-howto-btn" type="button" class="mini-btn">Close</button>
+        </div>
+        <ul class="howto-list">
+          <li><strong>Hang on the Outside:</strong> Everyone grips their coloured <code>360° / N</code> arc around the hollow floating ring.</li>
+          <li><strong>Slide &amp; Aim:</strong> Use the left joystick (or <code>WASD</code> / Arrows) to slide along your arc and angle your kicks.</li>
+          <li><strong>Fart Propulsion:</strong> Hold the big <strong>HOLD TO FART</strong> button (or <code>Space</code>) to blast bubbles into the water for up to 12 seconds!</li>
+          <li><strong>Survive Together:</strong> Your crew shares <strong>3 lives</strong>. Avoid rocks, mines, hammers, and falling boulders to reach the Cliffhanger finish gate!</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Settings / Camera Modal -->
+    <div id="settings-modal" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card compact-modal">
+        <div class="box-header-row">
+          <h2 class="section-heading">Settings &amp; Camera</h2>
+          <button id="close-settings-btn" type="button" class="mini-btn">Close</button>
+        </div>
+        <label class="inline-toggle">
+          <input id="setting-touch-chk" type="checkbox" />
+          <span>Show On-Screen Touch Controls</span>
+        </label>
         <label class="slider-row">
-          <span>Distance: <strong id="cam-dist-val">25.5</strong>m</span>
+          <span>Camera Distance: <strong id="cam-dist-val">25.5</strong>m</span>
           <input id="cam-dist-input" type="range" min="16" max="38" step="0.5" value="25.5" />
         </label>
         <label class="slider-row">
-          <span>Elevation: <strong id="cam-height-val">19.2</strong>m</span>
+          <span>Camera Height: <strong id="cam-height-val">19.2</strong>m</span>
           <input id="cam-height-input" type="range" min="12" max="30" step="0.5" value="19.2" />
         </label>
         <label class="slider-row">
-          <span>FOV: <strong id="cam-fov-val">60</strong>°</span>
+          <span>Camera FOV: <strong id="cam-fov-val">60</strong>°</span>
           <input id="cam-fov-input" type="range" min="48" max="76" step="1" value="60" />
         </label>
-        <button id="reset-camera-btn" type="button" class="secondary-btn">Reset Defaults</button>
+        <button id="reset-camera-btn" type="button" class="cartoon-btn btn-slate">
+          Reset Camera Defaults
+        </button>
       </div>
     </div>
 
-    <div id="rotate-overlay" class="overlay" hidden>
-      <div class="card compact-card">
-        <h2>Rotate to Landscape</h2>
-        <p class="subtitle">Fart Together is designed for horizontal two-thumb boat play.</p>
-        <button id="dismiss-rotate-btn" type="button" class="secondary-btn">Continue Anyway</button>
-      </div>
-    </div>
-
-    <div id="join-overlay" class="overlay">
-      <form id="join-form" class="card" autocomplete="off">
-        <div class="card-header">
+    <!-- Invite QR Modal -->
+    <div id="qr-overlay" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card compact-modal">
+        <div class="box-header-row">
           <div>
-            <h1>Fart Together</h1>
-            <p class="subtitle">Cliffhanger • Floating Ring Co-op</p>
+            <h2 class="section-heading">Invite Friends on Wi-Fi</h2>
+            <p class="subtitle-text">Scan QR or enter Room Code <strong id="qr-room-code">----</strong></p>
           </div>
-          <button id="join-qr-btn" type="button" class="pill-btn pill-btn-accent">QR Code</button>
-        </div>
-
-        <label for="nickname-input" class="field-label">Nickname</label>
-        <input
-          id="nickname-input"
-          type="text"
-          maxlength="16"
-          placeholder="Enter your name"
-          enterkeyhint="go"
-        />
-        <p id="join-error" class="error-text" hidden></p>
-        <button id="join-button" type="submit">Grab the Ring</button>
-      </form>
-    </div>
-
-    <div id="qr-overlay" class="overlay" hidden>
-      <div class="card qr-card">
-        <div class="card-header">
-          <div>
-            <h2>Invite Friends on Wi-Fi</h2>
-            <p class="subtitle">Scan with phone camera or open LAN address</p>
-          </div>
-          <button id="close-qr-btn" type="button" class="pill-btn">Close</button>
+          <button id="close-qr-btn" type="button" class="mini-btn">Close</button>
         </div>
         <div id="qr-svg-container" aria-label="LAN Join QR Code"></div>
         <div id="qr-url-list" class="url-list"></div>
       </div>
     </div>
 
-    <div id="disconnect-overlay" class="overlay" hidden>
-      <div class="card compact-card">
-        <h2 id="disconnect-title">Disconnected</h2>
-        <p id="disconnect-reason" class="subtitle">Lost connection to the host server.</p>
-        <button id="reconnect-button" type="button">Reconnect</button>
+    <!-- Rotate Prompt (Mobile Portrait) -->
+    <div id="rotate-overlay" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card compact-modal">
+        <h2 class="section-heading">Rotate to Landscape</h2>
+        <p class="subtitle-text">Fart Together plays best horizontally on smartphones.</p>
+        <button id="dismiss-rotate-btn" type="button" class="cartoon-btn btn-slate">
+          Continue Anyway
+        </button>
+      </div>
+    </div>
+
+    <!-- Disconnected / Auto-Reconnect Screen -->
+    <div id="disconnect-overlay" class="screen-overlay modal-layer" hidden>
+      <div class="cartoon-panel modal-card compact-modal">
+        <h2 id="disconnect-title" class="section-heading">Connection Lost</h2>
+        <p id="disconnect-reason" class="subtitle-text">
+          Trying to reconnect to the local game server...
+        </p>
+        <div class="modal-btn-row">
+          <button id="disconnect-menu-btn" type="button" class="cartoon-btn btn-slate">
+            Main Menu
+          </button>
+          <button id="reconnect-button" type="button" class="cartoon-btn btn-green">
+            Reconnect Now
+          </button>
+        </div>
       </div>
     </div>
 

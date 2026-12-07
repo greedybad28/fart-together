@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Fart Together is a mobile-first, 3D browser multiplayer party game for friends on the same Wi-Fi LAN. Players hang onto the outside of a hollow circular floating ring (`BUOY_RING_RADIUS = 2.05 m`, `COMBINED_BUOY_RADIUS = 3.35 m`), move strictly along their assigned `360° / N` outer arc, and propel the ring down the 22-section **Cliffhanger** canyon river adventure.
+Fart Together is a mobile-first, 3D browser multiplayer party game for friends on the same Wi-Fi LAN. Players create or join room-code lobbies, customize hanging animal swimmers, select shared floating ring skins, and tackle the 22-section **Cliffhanger** canyon adventure with 3 shared lives and dynamic host migration.
 
 ## Commands
 
@@ -15,13 +15,14 @@ Fart Together is a mobile-first, 3D browser multiplayer party game for friends o
 ## Architectural Rules
 
 1. **Deterministic Shared Simulation (`src/shared/`)**:
-   - All perimeter arc clamping (`clampAngleToArc`), hanging thrust physics, ring rigid-body dynamics, vertical ramp/waterfall airtime, river containment (`river.ts`), obstacle motion (`obstacles.ts`), and **Cliffhanger** (`maps.ts`) MUST stay deterministic across server (`60 Hz`) and client prediction.
+   - Perimeter arc clamping (`clampAngleToArc`), hanging thrust physics, ring rigid-body dynamics, vertical ramp/waterfall airtime, river containment (`river.ts`), obstacle damage/collisions (`obstacles.ts`), and **Cliffhanger** (`maps.ts`) MUST stay deterministic across server (`60 Hz`) and client prediction.
    - Use `.js` extensions on all relative TypeScript imports so both Vite (`Bundler`) and Node (`NodeNext`) resolve modules cleanly.
-2. **Authoritative Server (`src/server/`)**:
-   - Single HTTP + WebSocket (`/ws`) server on one port bound to `0.0.0.0`, with zero cloud services or internet runtime assets.
-   - Preserve `sessionId`-keyed player slots and arc assignments across temporary disconnects during `'racing'` / `'finished'`, and recalculate arcs on `'new_match'`.
+2. **Authoritative Multi-Room Server (`src/server/`)**:
+   - Single HTTP + WebSocket (`/ws`) server bound to `0.0.0.0`, with zero cloud services or internet runtime assets.
+   - Enforce all host-only commands (`start_match`, `restart_match`, `return_to_lobby`, `select_skin`, `update_settings`, `kick_player`, `transfer_host`) strictly on the server.
+   - Preserve `sessionId`-keyed player slots, customization, arc assignments, and gas across temporary disconnects, and run automatic host migration (`5s` grace -> longest-connected player) without disrupting active gameplay.
 3. **Mobile-First & Low-Poly Cartoon Aesthetic (`src/client/`)**:
-   - Landscape-first, `viewport-fit=cover`, `env(safe-area-inset-*)`, `touch-action: none`, simultaneous multi-touch Pointer Events (`touchControls.ts`), and background-return auto-reconnect.
-   - Maintain matte flat-shaded low-poly visuals (`MeshLambertMaterial` + `flatShading: true`), `InstancedMesh` for scenery/particles, no shadow maps or glossy reflections, and adaptive DPR scaling (`reportFps`).
+   - Landscape-first, `viewport-fit=cover`, `env(safe-area-inset-*)`, `touch-action: none`, multi-touch Pointer Events (`touchControls.ts`), and auto-reconnection.
+   - Maintain matte flat-shaded low-poly visuals (`MeshLambertMaterial` + `flatShading: true`), `InstancedMesh` for scenery/particles, and adaptive DPR scaling.
 4. **Verification**:
-   - Always run `npm run typecheck && npm test` after changes and verify live multi-session browser gameplay when touching UI, rendering, or netcode.
+   - Always run `npm run typecheck && npm test` after changes and verify multi-session browser gameplay when touching UI, rendering, or netcode.

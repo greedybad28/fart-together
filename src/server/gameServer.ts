@@ -1,64 +1,122 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  AccessoryId,
+  AnimalSpecies,
+  BuoySkinId,
+  COLLISION_INVULN_MS,
+  COUNTDOWN_DURATION_MS,
   FIXED_DT,
+  HOST_MIGRATION_GRACE_MS,
   MAX_PLAYERS,
+  MIN_MATCH_PLAYERS,
+  PLAYER_COLOR_PALETTE,
   PLAYER_THEMES,
   RAFT,
+  SHARED_LIVES_DEFAULT,
   TICK_RATE
 } from '../shared/constants.js';
 import { DEFAULT_MAP_ID, GameMapDef, MapId, getMapById } from '../shared/maps.js';
 import {
   EMPTY_INPUT,
   InputState,
+  LobbySettings,
+  LobbySummary,
   MatchPhase,
+  PlayerCustomization,
   PlayerNetState,
   PlayerSimState,
+  RaceResult,
   RaftState,
   SequencedInput,
   ServerMessage,
   parseClientMessage,
-  sanitizeNickname,
+  sanitizeLobbyName,
+  sanitizeRoomCode,
   sanitizeSessionId
 } from '../shared/protocol.js';
+import { sampleRiverCorridors } from '../shared/river.js';
 import {
   clampPlayerToSectorArc,
   createInitialRaftState,
   createPlayerSpawnInSector,
+  raftLocalToWorld,
   stepPlayerInSector,
-  stepRaftPhysics
+  stepRaftPhysicsDetailed
 } from '../shared/simulation.js';
-import { sampleRiverCorridors } from '../shared/river.js';
 
 interface PlayerSlot {
   id: number;
+  joinSeq: number;
+  connectedSeq: number;
   sessionId: string;
   ws: WebSocket | null;
   connected: boolean;
+  spectating: boolean;
+  ready: boolean;
+  pingMs: number;
   name: string;
   color: string;
-  species: string;
+  species: AnimalSpecies;
+  accessory: AccessoryId;
   sectorIndex: number;
   state: PlayerSimState;
   inputQueue: SequencedInput[];
   lastInput: InputState;
   lastInputReceivedAt: number;
   lastProcessedInputSeq: number;
+  collisionCount: number;
+  totalFartMs: number;
+}
+
+interface LobbyRoom {
+  code: string;
+  name: string;
+  hostPlayerId: number;
+  hostGraceDeadlineMs: number | null;
+  phase: MatchPhase;
+  raceResult: RaceResult;
+  mapId: MapId;
+  buoySkin: BuoySkinId;
+  settings: LobbySettings;
+  lives: number;
+  invulnerableMs: number;
+  countdownMs: number;
+  sectorCount: number;
+  raft: RaftState;
+  checkpointIndex: number;
+  distanceTravelled: number;
+  matchStartTimeMs: number;
+  finishTimeMs: number | null;
+  players: Map<number, PlayerSlot>;
+  nextPlayerId: number;
+  nextJoinSeq: number;
+  nextConnectSeq: number;
+  emptySinceMs: number | null;
 }
 
 interface SocketMeta {
+  roomCode: string | null;
   playerId: number | null;
   isAlive: boolean;
+}
+
+export interface GameServerOptions {
+  hostMigrationGraceMs?: number;
+  minMatchPlayers?: number;
 }
 
 const MAX_BUFFERED_INPUTS = 30;
 const STALE_INPUT_TIMEOUT_MS = 250;
 const HEARTBEAT_INTERVAL_MS = 5000;
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export class GameServer {
   private readonly wss: WebSocketServer;
-  private readonly players = new Map<number, PlayerSlot>();
+  private readonly rooms = new Map<string, LobbyRoom>();
   private readonly sockets = new Map<WebSocket, SocketMeta>();
-  private nextPlayerId = 1;
+  private readonly hostGraceMs: number;
+  private readonly minMatchPlayers: number;
+
   private tick = 0;
   private running = false;
   private loopTimer: NodeJS.Timeout | null = null;
@@ -66,20 +124,14 @@ export class GameServer {
   private lastLoopNs = 0n;
   private accumulatorSec = 0;
 
-  private phase: MatchPhase = 'waiting';
-  private mapId: MapId = DEFAULT_MAP_ID;
-  private sectorCount = 1;
-  private raft: RaftState = createInitialRaftState();
-  private checkpointIndex = 0;
-  private matchStartTimeMs = 0;
-  private finishTimeMs: number | null = null;
-
   private tickWindowCount = 0;
   private tickWindowStartMs = Date.now();
   private measuredTickRate = TICK_RATE;
 
-  constructor(wss: WebSocketServer) {
+  constructor(wss: WebSocketServer, options?: GameServerOptions) {
     this.wss = wss;
+    this.hostGraceMs = options?.hostMigrationGraceMs ?? HOST_MIGRATION_GRACE_MS;
+    this.minMatchPlayers = options?.minMatchPlayers ?? MIN_MATCH_PLAYERS;
     this.wss.on('connection', (ws) => this.handleConnection(ws));
   }
 
@@ -112,59 +164,76 @@ export class GameServer {
         // Ignore shutdown errors
       }
     }
-    this.players.clear();
+    this.rooms.clear();
     this.sockets.clear();
   }
 
-  getPlayerCount(): number {
-    let count = 0;
-    for (const p of this.players.values()) {
-      if (p.connected) count += 1;
-    }
-    return count;
-  }
-
-  getHostPlayerId(): number {
-    let lowest = Number.MAX_SAFE_INTEGER;
-    for (const p of this.players.values()) {
-      if (p.connected && p.id < lowest) {
-        lowest = p.id;
+  getTotalPlayerCount(): number {
+    let total = 0;
+    for (const room of this.rooms.values()) {
+      for (const p of room.players.values()) {
+        if (p.connected) total++;
       }
     }
-    return lowest === Number.MAX_SAFE_INTEGER ? 0 : lowest;
+    return total;
   }
 
-  getMapId(): MapId {
-    return this.mapId;
+  getRoomCount(): number {
+    return this.rooms.size;
   }
 
-  getSectorCount(): number {
-    return this.sectorCount;
-  }
-
-  getPhase(): MatchPhase {
-    return this.phase;
+  getRoom(code: string): LobbyRoom | undefined {
+    return this.rooms.get(sanitizeRoomCode(code));
   }
 
   getTickRate(): number {
     return this.measuredTickRate;
   }
 
-  getRaftState(): RaftState {
-    return this.raft;
+  getLobbiesSummary(): LobbySummary[] {
+    const list: LobbySummary[] = [];
+    for (const room of this.rooms.values()) {
+      const connectedCount = this.countConnected(room);
+      if (connectedCount === 0 && room.phase === 'lobby') continue;
+      const host = room.players.get(room.hostPlayerId);
+      list.push({
+        code: room.code,
+        name: room.name,
+        playerCount: this.countActiveParticipants(room),
+        maxPlayers: MAX_PLAYERS,
+        phase: room.phase,
+        buoySkin: room.buoySkin,
+        hostName: host?.name ?? 'Party'
+      });
+    }
+    return list;
   }
 
-  private getCurrentMap(): GameMapDef {
-    return getMapById(this.mapId);
+  private countConnected(room: LobbyRoom): number {
+    let count = 0;
+    for (const p of room.players.values()) {
+      if (p.connected) count++;
+    }
+    return count;
   }
 
-  private computeRaceProgress(map: GameMapDef): number {
-    return sampleRiverCorridors(
-      this.raft.x,
-      this.raft.z,
-      map.waypoints,
-      map.shortcutWaypoints
-    ).progress;
+  private countActiveParticipants(room: LobbyRoom): number {
+    let count = 0;
+    for (const p of room.players.values()) {
+      if (!p.spectating) count++;
+    }
+    return count;
+  }
+
+  private generateUniqueRoomCode(): string {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+      }
+      if (!this.rooms.has(code)) return code;
+    }
+    return `R${Date.now().toString(36).slice(-4).toUpperCase()}`;
   }
 
   private scheduleLoop(): void {
@@ -184,17 +253,19 @@ export class GameServer {
 
     let stepped = false;
     while (this.accumulatorSec >= FIXED_DT) {
-      this.stepSimulationTick();
+      this.stepAllRooms();
       this.accumulatorSec -= FIXED_DT;
       stepped = true;
     }
 
     if (stepped) {
-      this.broadcastSnapshot();
+      for (const room of this.rooms.values()) {
+        this.broadcastSnapshot(room);
+      }
     }
   }
 
-  private stepSimulationTick(): void {
+  private stepAllRooms(): void {
     this.tick += 1;
     this.tickWindowCount += 1;
 
@@ -206,152 +277,218 @@ export class GameServer {
       this.tickWindowStartMs = nowMs;
     }
 
-    if (this.players.size === 0) return;
+    for (const [code, room] of this.rooms.entries()) {
+      this.processHostMigration(room, nowMs);
 
-    for (const player of this.players.values()) {
-      if (!player.connected) {
-        player.state = {
-          ...player.state,
-          moveSpeedNorm: 0,
-          isFarting: false
-        };
+      if (this.countConnected(room) === 0) {
+        if (room.emptySinceMs === null) {
+          room.emptySinceMs = nowMs;
+        } else if (nowMs - room.emptySinceMs > this.hostGraceMs + 10000) {
+          this.rooms.delete(code);
+        }
+        continue;
+      }
+      room.emptySinceMs = null;
+
+      if (room.phase === 'countdown') {
+        room.countdownMs = Math.max(0, room.countdownMs - FIXED_DT * 1000);
+        if (room.countdownMs <= 0) {
+          room.phase = 'racing';
+          room.matchStartTimeMs = nowMs;
+          room.finishTimeMs = null;
+        }
         continue;
       }
 
-      let input: InputState;
-      const queued = player.inputQueue.shift();
-      if (queued) {
-        input = {
-          moveX: queued.moveX,
-          moveZ: queued.moveZ,
-          fart: queued.fart
-        };
-        player.lastInput = input;
-        player.lastProcessedInputSeq = queued.seq;
-      } else if (nowMs - player.lastInputReceivedAt <= STALE_INPUT_TIMEOUT_MS) {
-        input = player.lastInput;
-      } else {
-        input = EMPTY_INPUT;
+      if (room.phase === 'gameover') {
+        continue;
       }
 
-      player.state = stepPlayerInSector(
-        player.state,
-        input,
-        player.sectorIndex,
-        this.sectorCount,
-        FIXED_DT
-      );
-    }
+      // Active simulation in 'lobby' (preview sandbox) and 'racing'
+      for (const player of room.players.values()) {
+        if (player.spectating) continue;
+        if (!player.connected) {
+          // Temporary disconnect: remain attached to buoy arc with propulsion & movement disabled
+          player.state = {
+            ...player.state,
+            moveSpeedNorm: 0,
+            isFarting: false
+          };
+          continue;
+        }
 
-    const map = this.getCurrentMap();
-    this.raft = stepRaftPhysics(
-      this.raft,
-      Array.from(this.players.values(), (p) => ({
-        localX: p.state.localX,
-        localZ: p.state.localZ,
-        localFacing: p.state.localFacing,
-        isFarting: p.state.isFarting
-      })),
-      FIXED_DT,
-      map
-    );
+        let input: InputState;
+        const queued = player.inputQueue.shift();
+        if (queued) {
+          input = { moveX: queued.moveX, moveZ: queued.moveZ, fart: queued.fart };
+          player.lastInput = input;
+          player.lastProcessedInputSeq = queued.seq;
+        } else if (nowMs - player.lastInputReceivedAt <= STALE_INPUT_TIMEOUT_MS) {
+          input = player.lastInput;
+        } else {
+          input = EMPTY_INPUT;
+        }
 
-    if (this.phase === 'racing' && this.finishTimeMs === null) {
-      if (this.checkpointIndex < map.checkpoints.length) {
-        const cp = map.checkpoints[this.checkpointIndex];
-        const dist = Math.hypot(this.raft.x - cp.x, this.raft.z - cp.z);
-        if (dist <= cp.radius + RAFT.radius * 0.4) {
-          this.checkpointIndex += 1;
+        player.state = stepPlayerInSector(
+          player.state,
+          input,
+          player.sectorIndex,
+          room.sectorCount,
+          FIXED_DT
+        );
+
+        if (room.phase === 'racing' && player.state.isFarting) {
+          player.totalFartMs += FIXED_DT * 1000;
         }
       }
 
-      const distToFinish = Math.hypot(this.raft.x - map.finishX, this.raft.z - map.finishZ);
-      if (distToFinish <= map.finishRadius + RAFT.radius * 0.35 && this.raft.z <= map.finishZ + 3) {
-        this.checkpointIndex = map.checkpoints.length;
-        this.finishTimeMs = nowMs - this.matchStartTimeMs;
-        this.phase = 'finished';
+      const map = getMapById(room.mapId);
+      const prevX = room.raft.x;
+      const prevZ = room.raft.z;
+
+      const participants = Array.from(room.players.values()).filter((p) => !p.spectating);
+      const outcome = stepRaftPhysicsDetailed(
+        room.raft,
+        participants.map((p) => ({
+          localX: p.state.localX,
+          localZ: p.state.localZ,
+          localFacing: p.state.localFacing,
+          isFarting: p.state.isFarting
+        })),
+        FIXED_DT,
+        map
+      );
+      room.raft = outcome.raft;
+
+      if (room.phase === 'racing') {
+        room.distanceTravelled += Math.hypot(room.raft.x - prevX, room.raft.z - prevZ);
+        room.invulnerableMs = Math.max(0, room.invulnerableMs - FIXED_DT * 1000);
+
+        if (
+          room.settings.damageEnabled &&
+          outcome.hitDamage &&
+          room.invulnerableMs <= 0 &&
+          room.lives > 0
+        ) {
+          room.lives = Math.max(0, room.lives - 1);
+          room.invulnerableMs = COLLISION_INVULN_MS;
+
+          const culprit = this.attributeCollisionToPlayer(room, outcome.impactPoint);
+          if (culprit) {
+            culprit.collisionCount += 1;
+          }
+
+          const culpritLabel = culprit ? `${culprit.name} crashed into an obstacle!` : 'Obstacle hit!';
+          this.broadcastNotification(
+            room,
+            'life_lost',
+            `${culpritLabel} ${room.lives} ${room.lives === 1 ? 'life' : 'lives'} left`
+          );
+
+          if (room.lives <= 0) {
+            room.phase = 'gameover';
+            room.raceResult = 'lost';
+            room.finishTimeMs = nowMs - room.matchStartTimeMs;
+            continue;
+          }
+        }
+
+        if (room.checkpointIndex < map.checkpoints.length) {
+          const cp = map.checkpoints[room.checkpointIndex];
+          const dist = Math.hypot(room.raft.x - cp.x, room.raft.z - cp.z);
+          if (dist <= cp.radius + RAFT.radius * 0.4) {
+            room.checkpointIndex += 1;
+          }
+        }
+
+        const distToFinish = Math.hypot(room.raft.x - map.finishX, room.raft.z - map.finishZ);
+        if (distToFinish <= map.finishRadius + RAFT.radius * 0.35 && room.raft.z <= map.finishZ + 3) {
+          room.checkpointIndex = map.checkpoints.length;
+          room.phase = 'gameover';
+          room.raceResult = 'won';
+          room.finishTimeMs = nowMs - room.matchStartTimeMs;
+        }
       }
     }
   }
 
-  private recalculateLobbySectors(respawnPlayers: boolean): void {
-    const ordered = Array.from(this.players.values()).sort((a, b) => a.id - b.id);
-    this.sectorCount = Math.max(1, ordered.length);
+  private attributeCollisionToPlayer(
+    room: LobbyRoom,
+    impactPoint: { x: number; z: number } | null
+  ): PlayerSlot | null {
+    const candidates = Array.from(room.players.values()).filter(
+      (p) => !p.spectating && p.connected
+    );
+    if (candidates.length === 0) return null;
+    if (!impactPoint) return candidates[0];
 
-    ordered.forEach((player, index) => {
-      const theme = PLAYER_THEMES[index % PLAYER_THEMES.length];
+    let best: PlayerSlot = candidates[0];
+    let bestDistSq = Infinity;
+    for (const p of candidates) {
+      const worldOffset = raftLocalToWorld(p.state.localX, p.state.localZ, room.raft.angle);
+      const px = room.raft.x + worldOffset.x;
+      const pz = room.raft.z + worldOffset.z;
+      const dSq = (px - impactPoint.x) ** 2 + (pz - impactPoint.z) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private processHostMigration(room: LobbyRoom, nowMs: number): void {
+    if (room.hostGraceDeadlineMs === null || nowMs < room.hostGraceDeadlineMs) return;
+
+    const currentHost = room.players.get(room.hostPlayerId);
+    if (currentHost && currentHost.connected) {
+      room.hostGraceDeadlineMs = null;
+      return;
+    }
+
+    const successor = this.findLongestConnectedPlayer(room, room.hostPlayerId);
+    room.hostGraceDeadlineMs = null;
+    if (!successor) return;
+
+    room.hostPlayerId = successor.id;
+    this.broadcastNotification(room, 'host_changed', `${successor.name} is now the party host!`);
+  }
+
+  private findLongestConnectedPlayer(room: LobbyRoom, excludeId: number): PlayerSlot | null {
+    let best: PlayerSlot | null = null;
+    for (const p of room.players.values()) {
+      if (!p.connected || p.id === excludeId) continue;
+      if (
+        !best ||
+        (best.spectating && !p.spectating) ||
+        (best.spectating === p.spectating && p.connectedSeq < best.connectedSeq)
+      ) {
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private recalculateLobbyArcs(room: LobbyRoom, respawnPlayers: boolean): void {
+    const participants = Array.from(room.players.values())
+      .filter((p) => !p.spectating)
+      .sort((a, b) => a.joinSeq - b.joinSeq);
+    room.sectorCount = Math.max(1, participants.length);
+
+    participants.forEach((player, index) => {
       player.sectorIndex = index;
-      player.color = theme.color;
-      player.species = theme.species;
-
       if (respawnPlayers) {
-        player.state = createPlayerSpawnInSector(index, this.sectorCount);
+        player.state = createPlayerSpawnInSector(index, room.sectorCount);
         player.inputQueue = [];
         player.lastInput = EMPTY_INPUT;
       } else {
-        player.state = clampPlayerToSectorArc(player.state, index, this.sectorCount);
+        player.state = clampPlayerToSectorArc(player.state, index, room.sectorCount);
       }
     });
   }
 
-  private handleSelectMap(requesterId: number, mapId: MapId): void {
-    if (this.phase !== 'waiting') return;
-    if (requesterId !== this.getHostPlayerId()) return;
-    this.mapId = mapId;
-    this.raft = createInitialRaftState();
-    this.checkpointIndex = 0;
-    this.broadcastSnapshot();
-  }
-
-  private handleStartMatch(): void {
-    for (const [id, slot] of this.players.entries()) {
-      if (!slot.connected) {
-        this.players.delete(id);
-      }
-    }
-    if (this.players.size === 0) return;
-
-    this.recalculateLobbySectors(true);
-    this.raft = createInitialRaftState();
-    this.checkpointIndex = 0;
-    this.phase = 'racing';
-    this.matchStartTimeMs = Date.now();
-    this.finishTimeMs = null;
-    this.broadcastSnapshot();
-  }
-
-  private handleRestartMatch(): void {
-    if (this.players.size === 0) return;
-    for (const player of this.players.values()) {
-      player.state = createPlayerSpawnInSector(player.sectorIndex, this.sectorCount);
-      player.inputQueue = [];
-      player.lastInput = EMPTY_INPUT;
-    }
-    this.raft = createInitialRaftState();
-    this.checkpointIndex = 0;
-    this.phase = 'racing';
-    this.matchStartTimeMs = Date.now();
-    this.finishTimeMs = null;
-    this.broadcastSnapshot();
-  }
-
-  private handleNewMatch(): void {
-    for (const [id, slot] of this.players.entries()) {
-      if (!slot.connected) {
-        this.players.delete(id);
-      }
-    }
-    this.phase = 'waiting';
-    this.checkpointIndex = 0;
-    this.matchStartTimeMs = 0;
-    this.finishTimeMs = null;
-    this.raft = createInitialRaftState();
-    this.recalculateLobbySectors(true);
-    this.broadcastSnapshot();
-  }
-
   private handleConnection(ws: WebSocket): void {
-    const meta: SocketMeta = { playerId: null, isAlive: true };
+    const meta: SocketMeta = { roomCode: null, playerId: null, isAlive: true };
     this.sockets.set(ws, meta);
 
     ws.on('pong', () => {
@@ -368,58 +505,117 @@ export class GameServer {
       }
 
       if (msg.type === 'ping') {
-        this.send(ws, {
-          type: 'pong',
-          clientTime: msg.clientTime,
-          serverTime: Date.now()
-        });
+        if (meta.roomCode && meta.playerId !== null && msg.measuredPingMs !== undefined) {
+          const p = this.rooms.get(meta.roomCode)?.players.get(meta.playerId);
+          if (p) p.pingMs = msg.measuredPingMs;
+        }
+        this.send(ws, { type: 'pong', clientTime: msg.clientTime, serverTime: Date.now() });
         return;
       }
 
-      if (msg.type === 'join') {
-        this.handleJoin(ws, meta, msg.name, msg.sessionId);
+      if (msg.type === 'list_lobbies') {
+        this.send(ws, { type: 'lobbies_list', lobbies: this.getLobbiesSummary() });
         return;
       }
 
-      if (meta.playerId === null) return;
-      const player = this.players.get(meta.playerId);
+      if (msg.type === 'create_lobby') {
+        this.handleCreateLobby(ws, meta, msg.lobbyName, msg.sessionId, msg.customization);
+        return;
+      }
+
+      if (msg.type === 'join_lobby') {
+        this.handleJoinLobby(ws, meta, msg.roomCode, msg.sessionId, msg.customization);
+        return;
+      }
+
+      if (!meta.roomCode || meta.playerId === null) return;
+      const room = this.rooms.get(meta.roomCode);
+      if (!room) return;
+      const player = room.players.get(meta.playerId);
       if (!player) return;
 
-      if (msg.type === 'select_map') {
-        this.handleSelectMap(player.id, msg.mapId);
-        return;
-      }
-
-      if (msg.type === 'start_match') {
-        this.handleStartMatch();
-        return;
-      }
-
-      if (msg.type === 'restart_match') {
-        this.handleRestartMatch();
-        return;
-      }
-
-      if (msg.type === 'new_match') {
-        this.handleNewMatch();
-        return;
-      }
-
-      if (msg.type === 'input') {
-        if (msg.seq <= player.lastProcessedInputSeq) return;
-        const lastQueued = player.inputQueue[player.inputQueue.length - 1];
-        if (lastQueued && msg.seq <= lastQueued.seq) return;
-
-        if (player.inputQueue.length >= MAX_BUFFERED_INPUTS) {
-          player.inputQueue.shift();
-        }
-        player.inputQueue.push({
-          seq: msg.seq,
-          moveX: msg.moveX,
-          moveZ: msg.moveZ,
-          fart: msg.fart
-        });
-        player.lastInputReceivedAt = Date.now();
+      switch (msg.type) {
+        case 'leave_lobby':
+          this.removePlayerFromRoom(ws, meta, room, player, 'left');
+          break;
+        case 'customize':
+          if (room.phase !== 'lobby') return;
+          if (msg.customization.name !== undefined && msg.customization.name.length > 0) {
+            player.name = msg.customization.name;
+          }
+          if (msg.customization.species) player.species = msg.customization.species;
+          if (msg.customization.color) player.color = msg.customization.color;
+          if (msg.customization.accessory) player.accessory = msg.customization.accessory;
+          this.broadcastSnapshot(room);
+          break;
+        case 'set_ready':
+          if (room.phase !== 'lobby' || player.spectating) return;
+          player.ready = msg.ready;
+          this.broadcastSnapshot(room);
+          break;
+        case 'select_skin':
+          if (!this.requireHost(room, player, ws)) return;
+          if (room.phase !== 'lobby' && room.phase !== 'gameover') return;
+          room.buoySkin = msg.buoySkin;
+          this.broadcastSnapshot(room);
+          break;
+        case 'update_lobby_name':
+          if (!this.requireHost(room, player, ws)) return;
+          if (msg.name.length > 0) room.name = msg.name;
+          this.broadcastSnapshot(room);
+          break;
+        case 'update_settings':
+          if (!this.requireHost(room, player, ws)) return;
+          if (room.phase !== 'lobby') return;
+          room.settings = { ...room.settings, ...msg.settings };
+          room.lives = room.settings.livesMax;
+          for (const p of room.players.values()) {
+            p.ready = false;
+          }
+          this.broadcastNotification(
+            room,
+            'settings_changed',
+            'Lobby rules updated — players must ready up again.'
+          );
+          this.broadcastSnapshot(room);
+          break;
+        case 'transfer_host':
+          this.handleTransferHost(room, player, ws, msg.targetPlayerId);
+          break;
+        case 'kick_player':
+          this.handleKickPlayer(room, player, ws, msg.targetPlayerId);
+          break;
+        case 'start_match':
+          this.handleStartMatch(room, player, ws);
+          break;
+        case 'restart_match':
+          if (!this.requireHost(room, player, ws)) return;
+          this.beginRaceCountdown(room, false);
+          break;
+        case 'return_to_lobby':
+          if (!this.requireHost(room, player, ws)) return;
+          this.handleReturnToLobby(room);
+          break;
+        case 'input':
+          if (player.spectating) return;
+          if (msg.seq <= player.lastProcessedInputSeq) return;
+          if (
+            player.inputQueue.length > 0 &&
+            msg.seq <= player.inputQueue[player.inputQueue.length - 1].seq
+          ) {
+            return;
+          }
+          if (player.inputQueue.length >= MAX_BUFFERED_INPUTS) {
+            player.inputQueue.shift();
+          }
+          player.inputQueue.push({
+            seq: msg.seq,
+            moveX: msg.moveX,
+            moveZ: msg.moveZ,
+            fart: msg.fart
+          });
+          player.lastInputReceivedAt = Date.now();
+          break;
       }
     });
 
@@ -427,125 +623,395 @@ export class GameServer {
     ws.on('error', () => this.handleDisconnect(ws));
   }
 
-  private handleJoin(ws: WebSocket, meta: SocketMeta, rawName: string, rawSessionId: string): void {
-    if (meta.playerId !== null) {
+  private requireHost(room: LobbyRoom, actor: PlayerSlot, ws: WebSocket): boolean {
+    if (room.hostPlayerId !== actor.id) {
       this.send(ws, {
         type: 'error',
-        code: 'ALREADY_JOINED',
-        message: 'You are already on the boat.'
+        code: 'NOT_HOST',
+        message: 'Only the party host can perform this action.'
+      });
+      return false;
+    }
+    return true;
+  }
+
+  private handleCreateLobby(
+    ws: WebSocket,
+    meta: SocketMeta,
+    rawLobbyName: string | undefined,
+    rawSessionId: string,
+    cust: PlayerCustomization
+  ): void {
+    if (meta.roomCode && meta.playerId !== null) {
+      const prevRoom = this.rooms.get(meta.roomCode);
+      const prevPlayer = prevRoom?.players.get(meta.playerId);
+      if (prevRoom && prevPlayer) {
+        this.removePlayerFromRoom(ws, meta, prevRoom, prevPlayer, 'left');
+      }
+    }
+
+    const code = this.generateUniqueRoomCode();
+    const cleanCreatorName = cust.name || 'Host';
+    const roomName = sanitizeLobbyName(rawLobbyName) || `${cleanCreatorName}'s Party`;
+
+    const room: LobbyRoom = {
+      code,
+      name: roomName,
+      hostPlayerId: 1,
+      hostGraceDeadlineMs: null,
+      phase: 'lobby',
+      raceResult: null,
+      mapId: DEFAULT_MAP_ID,
+      buoySkin: 'classic',
+      settings: { livesMax: SHARED_LIVES_DEFAULT, damageEnabled: true },
+      lives: SHARED_LIVES_DEFAULT,
+      invulnerableMs: 0,
+      countdownMs: 0,
+      sectorCount: 1,
+      raft: createInitialRaftState(),
+      checkpointIndex: 0,
+      distanceTravelled: 0,
+      matchStartTimeMs: 0,
+      finishTimeMs: null,
+      players: new Map(),
+      nextPlayerId: 1,
+      nextJoinSeq: 1,
+      nextConnectSeq: 1,
+      emptySinceMs: null
+    };
+
+    this.rooms.set(code, room);
+    this.addNewPlayerToRoom(ws, meta, room, rawSessionId, { ...cust, name: cleanCreatorName }, false);
+  }
+
+  private handleJoinLobby(
+    ws: WebSocket,
+    meta: SocketMeta,
+    rawRoomCode: string,
+    rawSessionId: string,
+    cust: PlayerCustomization
+  ): void {
+    const code = sanitizeRoomCode(rawRoomCode);
+    const room = this.rooms.get(code);
+    if (!room) {
+      this.send(ws, {
+        type: 'error',
+        code: 'ROOM_NOT_FOUND',
+        message: `Lobby "${code}" was not found.`
       });
       return;
     }
 
-    const sessionId = sanitizeSessionId(rawSessionId) || `sess_${this.nextPlayerId}_${Date.now()}`;
-    const cleanName = sanitizeNickname(rawName);
+    const sessionId = sanitizeSessionId(rawSessionId);
 
-    for (const existing of this.players.values()) {
-      if (existing.sessionId === sessionId) {
-        if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
-          const oldMeta = this.sockets.get(existing.ws);
-          if (oldMeta) oldMeta.playerId = null;
-          existing.ws.close();
+    // Check if player is reconnecting with persistent session token
+    if (sessionId) {
+      for (const existing of room.players.values()) {
+        if (existing.sessionId === sessionId) {
+          if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
+            const oldMeta = this.sockets.get(existing.ws);
+            if (oldMeta) {
+              oldMeta.roomCode = null;
+              oldMeta.playerId = null;
+            }
+            existing.ws.close();
+          }
+
+          existing.ws = ws;
+          existing.connected = true;
+          existing.connectedSeq = room.nextConnectSeq++;
+          if (room.phase === 'lobby' && cust.name) {
+            existing.name = cust.name;
+          }
+          existing.inputQueue = [];
+          existing.lastInput = EMPTY_INPUT;
+          existing.lastInputReceivedAt = Date.now();
+          existing.lastProcessedInputSeq = 0;
+
+          meta.roomCode = room.code;
+          meta.playerId = existing.id;
+
+          // If host reconnected within grace window, cancel migration
+          if (existing.id === room.hostPlayerId && room.hostGraceDeadlineMs !== null) {
+            room.hostGraceDeadlineMs = null;
+          }
+
+          this.sendWelcome(ws, room, existing);
+          this.broadcastNotification(room, 'player_reconnected', `${existing.name} reconnected!`);
+          this.broadcastSnapshot(room);
+          return;
         }
-
-        existing.ws = ws;
-        existing.connected = true;
-        if (cleanName) existing.name = cleanName;
-        existing.inputQueue = [];
-        existing.lastInput = EMPTY_INPUT;
-        existing.lastInputReceivedAt = Date.now();
-        existing.lastProcessedInputSeq = 0;
-
-        meta.playerId = existing.id;
-        const map = this.getCurrentMap();
-
-        this.send(ws, {
-          type: 'welcome',
-          playerId: existing.id,
-          hostPlayerId: this.getHostPlayerId(),
-          sessionId: existing.sessionId,
-          tickRate: TICK_RATE,
-          maxPlayers: MAX_PLAYERS,
-          serverTime: Date.now(),
-          phase: this.phase,
-          mapId: this.mapId,
-          checkpointIndex: this.checkpointIndex,
-          raceProgress: this.computeRaceProgress(map),
-          sectorCount: this.sectorCount,
-          player: this.serializePlayer(existing),
-          raft: this.raft
-        });
-        this.broadcastSnapshot();
-        return;
       }
     }
 
-    if (this.players.size >= MAX_PLAYERS) {
+    if (this.countActiveParticipants(room) >= MAX_PLAYERS && room.phase === 'lobby') {
       this.send(ws, {
         type: 'error',
         code: 'ROOM_FULL',
-        message: `Boat is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`
+        message: `Lobby ${room.code} is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`
       });
       return;
     }
 
-    const id = this.nextPlayerId++;
-    const sectorIndex = this.players.size;
-    const theme = PLAYER_THEMES[sectorIndex % PLAYER_THEMES.length];
+    // Active race: do not allow new players to alter locked arcs; admit as Spectator cleanly
+    const asSpectator = room.phase === 'countdown' || room.phase === 'racing';
+    if (!asSpectator && room.players.size >= MAX_PLAYERS) {
+      this.send(ws, {
+        type: 'error',
+        code: 'ROOM_FULL',
+        message: `Lobby ${room.code} is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`
+      });
+      return;
+    }
+
+    this.addNewPlayerToRoom(ws, meta, room, rawSessionId, cust, asSpectator);
+    this.broadcastNotification(
+      room,
+      'player_joined',
+      asSpectator
+        ? `${cust.name || 'Player'} joined as spectator`
+        : `${cust.name || 'Player'} joined the party!`
+    );
+  }
+
+  private addNewPlayerToRoom(
+    ws: WebSocket,
+    meta: SocketMeta,
+    room: LobbyRoom,
+    rawSessionId: string,
+    cust: PlayerCustomization,
+    spectating: boolean
+  ): void {
+    const id = room.nextPlayerId++;
+    const joinSeq = room.nextJoinSeq++;
+    const connectedSeq = room.nextConnectSeq++;
+    const sessionId = sanitizeSessionId(rawSessionId) || `sess_${room.code}_${id}_${Date.now()}`;
+    const defaultTheme = PLAYER_THEMES[(id - 1) % PLAYER_THEMES.length];
 
     const slot: PlayerSlot = {
       id,
+      joinSeq,
+      connectedSeq,
       sessionId,
       ws,
       connected: true,
-      name: cleanName || theme.label,
-      color: theme.color,
-      species: theme.species,
-      sectorIndex,
-      state: createPlayerSpawnInSector(sectorIndex, Math.max(1, this.players.size + 1)),
+      spectating,
+      ready: false,
+      pingMs: 0,
+      name: cust.name || defaultTheme.label,
+      color: cust.color || PLAYER_COLOR_PALETTE[(id - 1) % PLAYER_COLOR_PALETTE.length],
+      species: cust.species || defaultTheme.species,
+      accessory: cust.accessory || 'none',
+      sectorIndex: 0,
+      state: createPlayerSpawnInSector(0, 1),
       inputQueue: [],
       lastInput: EMPTY_INPUT,
       lastInputReceivedAt: Date.now(),
-      lastProcessedInputSeq: 0
+      lastProcessedInputSeq: 0,
+      collisionCount: 0,
+      totalFartMs: 0
     };
 
+    meta.roomCode = room.code;
     meta.playerId = id;
-    this.players.set(id, slot);
+    room.players.set(id, slot);
+    room.emptySinceMs = null;
 
-    if (this.phase === 'waiting') {
-      this.recalculateLobbySectors(true);
+    if (!spectating) {
+      this.recalculateLobbyArcs(room, room.phase === 'lobby');
+    }
+
+    this.sendWelcome(ws, room, slot);
+    this.broadcastSnapshot(room);
+  }
+
+  private handleTransferHost(
+    room: LobbyRoom,
+    actor: PlayerSlot,
+    ws: WebSocket,
+    targetPlayerId: number
+  ): void {
+    if (!this.requireHost(room, actor, ws)) return;
+    const target = room.players.get(targetPlayerId);
+    if (!target || !target.connected || target.id === actor.id) {
+      this.send(ws, {
+        type: 'error',
+        code: 'INVALID_TARGET',
+        message: 'Cannot transfer host to that player.'
+      });
+      return;
+    }
+
+    room.hostPlayerId = target.id;
+    room.hostGraceDeadlineMs = null;
+    this.broadcastNotification(room, 'host_changed', `${target.name} is now the party host!`);
+    this.broadcastSnapshot(room);
+  }
+
+  private handleKickPlayer(
+    room: LobbyRoom,
+    actor: PlayerSlot,
+    ws: WebSocket,
+    targetPlayerId: number
+  ): void {
+    if (!this.requireHost(room, actor, ws)) return;
+    const target = room.players.get(targetPlayerId);
+    if (!target || target.id === actor.id) {
+      this.send(ws, {
+        type: 'error',
+        code: 'INVALID_TARGET',
+        message: 'Cannot remove that player.'
+      });
+      return;
+    }
+
+    const targetWs = target.ws;
+    const targetMeta = targetWs ? this.sockets.get(targetWs) : undefined;
+    if (targetWs && targetMeta) {
+      this.removePlayerFromRoom(targetWs, targetMeta, room, target, 'kicked');
     } else {
-      // Preserve existing racers' sectorIndex & reserved slots while adding the late joiner cleanly
-      this.sectorCount = Math.max(1, this.players.size);
-      for (const existingPlayer of this.players.values()) {
-        existingPlayer.state = clampPlayerToSectorArc(
-          existingPlayer.state,
-          existingPlayer.sectorIndex,
-          this.sectorCount
-        );
+      room.players.delete(target.id);
+      if (room.phase === 'lobby') {
+        this.recalculateLobbyArcs(room, true);
+      }
+      this.broadcastSnapshot(room);
+    }
+  }
+
+  private handleStartMatch(room: LobbyRoom, actor: PlayerSlot, ws: WebSocket): void {
+    if (!this.requireHost(room, actor, ws)) return;
+    if (room.phase !== 'lobby') return;
+
+    const connectedParticipants = Array.from(room.players.values()).filter(
+      (p) => p.connected && !p.spectating
+    );
+
+    if (connectedParticipants.length < this.minMatchPlayers) {
+      this.send(ws, {
+        type: 'error',
+        code: 'NEED_MORE_PLAYERS',
+        message: `Need at least ${this.minMatchPlayers} connected players to start.`
+      });
+      return;
+    }
+
+    const notReady = connectedParticipants.filter((p) => !p.ready);
+    if (notReady.length > 0) {
+      this.send(ws, {
+        type: 'error',
+        code: 'NOT_READY',
+        message: 'All players must be Ready before starting.'
+      });
+      return;
+    }
+
+    this.beginRaceCountdown(room, true);
+  }
+
+  private beginRaceCountdown(room: LobbyRoom, pruneDisconnected: boolean): void {
+    if (pruneDisconnected) {
+      for (const [id, slot] of room.players.entries()) {
+        if (!slot.connected) {
+          room.players.delete(id);
+        } else {
+          slot.spectating = false;
+        }
+      }
+      this.recalculateLobbyArcs(room, true);
+    } else {
+      // Restart keeping existing locked sector assignments & participants
+      for (const slot of room.players.values()) {
+        if (slot.spectating) continue;
+        slot.state = createPlayerSpawnInSector(slot.sectorIndex, room.sectorCount);
+        slot.inputQueue = [];
+        slot.lastInput = EMPTY_INPUT;
       }
     }
 
-    const map = this.getCurrentMap();
+    for (const slot of room.players.values()) {
+      slot.collisionCount = 0;
+      slot.totalFartMs = 0;
+    }
+
+    room.raft = createInitialRaftState();
+    room.checkpointIndex = 0;
+    room.distanceTravelled = 0;
+    room.lives = room.settings.livesMax;
+    room.invulnerableMs = 0;
+    room.raceResult = null;
+    room.finishTimeMs = null;
+    room.matchStartTimeMs = 0;
+    room.phase = 'countdown';
+    room.countdownMs = COUNTDOWN_DURATION_MS;
+    this.broadcastSnapshot(room);
+  }
+
+  private handleReturnToLobby(room: LobbyRoom): void {
+    for (const [id, slot] of room.players.entries()) {
+      if (!slot.connected) {
+        room.players.delete(id);
+        continue;
+      }
+      if (slot.spectating && this.countActiveParticipants(room) < MAX_PLAYERS) {
+        slot.spectating = false;
+      }
+      slot.ready = false;
+      slot.collisionCount = 0;
+      slot.totalFartMs = 0;
+    }
+
+    room.phase = 'lobby';
+    room.raceResult = null;
+    room.checkpointIndex = 0;
+    room.distanceTravelled = 0;
+    room.lives = room.settings.livesMax;
+    room.invulnerableMs = 0;
+    room.countdownMs = 0;
+    room.matchStartTimeMs = 0;
+    room.finishTimeMs = null;
+    room.raft = createInitialRaftState();
+    this.recalculateLobbyArcs(room, true);
+    this.broadcastSnapshot(room);
+  }
+
+  private removePlayerFromRoom(
+    ws: WebSocket,
+    meta: SocketMeta,
+    room: LobbyRoom,
+    player: PlayerSlot,
+    reason: 'left' | 'kicked'
+  ): void {
+    meta.roomCode = null;
+    meta.playerId = null;
+    room.players.delete(player.id);
 
     this.send(ws, {
-      type: 'welcome',
-      playerId: id,
-      hostPlayerId: this.getHostPlayerId(),
-      sessionId,
-      tickRate: TICK_RATE,
-      maxPlayers: MAX_PLAYERS,
-      serverTime: Date.now(),
-      phase: this.phase,
-      mapId: this.mapId,
-      checkpointIndex: this.checkpointIndex,
-      raceProgress: this.computeRaceProgress(map),
-      sectorCount: this.sectorCount,
-      player: this.serializePlayer(slot),
-      raft: this.raft
+      type: 'left_lobby',
+      reason,
+      message:
+        reason === 'kicked' ? 'You were removed from the lobby by the host.' : 'Left the lobby.'
     });
 
-    this.broadcastSnapshot();
+    if (room.hostPlayerId === player.id) {
+      const successor = this.findLongestConnectedPlayer(room, player.id);
+      room.hostGraceDeadlineMs = null;
+      if (successor) {
+        room.hostPlayerId = successor.id;
+        this.broadcastNotification(room, 'host_changed', `${successor.name} is now the party host!`);
+      }
+    }
+
+    if (room.phase === 'lobby' && !player.spectating) {
+      this.recalculateLobbyArcs(room, false);
+    }
+
+    if (this.countConnected(room) === 0 && room.phase === 'lobby') {
+      this.rooms.delete(room.code);
+      return;
+    }
+
+    this.broadcastNotification(room, 'player_left', `${player.name} left the party.`);
+    this.broadcastSnapshot(room);
   }
 
   private handleDisconnect(ws: WebSocket): void {
@@ -553,8 +1019,10 @@ export class GameServer {
     if (!meta) return;
     this.sockets.delete(ws);
 
-    if (meta.playerId === null) return;
-    const slot = this.players.get(meta.playerId);
+    if (!meta.roomCode || meta.playerId === null) return;
+    const room = this.rooms.get(meta.roomCode);
+    if (!room) return;
+    const slot = room.players.get(meta.playerId);
     if (!slot || slot.ws !== ws) return;
 
     slot.ws = null;
@@ -567,21 +1035,21 @@ export class GameServer {
       isFarting: false
     };
 
-    if (this.phase === 'waiting') {
-      this.players.delete(slot.id);
-      this.recalculateLobbySectors(false);
-      this.broadcast({ type: 'player_left', playerId: slot.id });
-    } else if (this.getPlayerCount() === 0) {
-      this.players.clear();
-      this.phase = 'waiting';
-      this.sectorCount = 1;
-      this.checkpointIndex = 0;
-      this.raft = createInitialRaftState();
-      this.matchStartTimeMs = 0;
-      this.finishTimeMs = null;
+    // Host disconnected -> start 5-second reconnection grace period before automatic migration
+    if (slot.id === room.hostPlayerId && this.countConnected(room) > 0) {
+      room.hostGraceDeadlineMs = Date.now() + this.hostGraceMs;
     }
 
-    this.broadcastSnapshot();
+    if (room.phase === 'lobby' && slot.id !== room.hostPlayerId) {
+      room.players.delete(slot.id);
+      if (!slot.spectating) {
+        this.recalculateLobbyArcs(room, false);
+      }
+    } else if (this.countConnected(room) === 0) {
+      room.emptySinceMs = Date.now();
+    }
+
+    this.broadcastSnapshot(room);
   }
 
   private checkHeartbeats(): void {
@@ -606,15 +1074,19 @@ export class GameServer {
     }
   }
 
-  private serializePlayer(player: PlayerSlot): PlayerNetState {
+  private serializePlayer(room: LobbyRoom, player: PlayerSlot): PlayerNetState {
     return {
       id: player.id,
       sessionId: player.sessionId,
       name: player.name,
       color: player.color,
       species: player.species,
+      accessory: player.accessory,
+      ready: player.ready,
+      spectating: player.spectating,
+      pingMs: player.pingMs,
       sectorIndex: player.sectorIndex,
-      sectorCount: this.sectorCount,
+      sectorCount: room.sectorCount,
       connected: player.connected,
       arcAngle: player.state.arcAngle,
       aimOffset: player.state.aimOffset,
@@ -625,43 +1097,98 @@ export class GameServer {
       gas: player.state.gas,
       isFarting: player.state.isFarting,
       fartLockedOut: player.state.fartLockedOut,
-      lastProcessedInputSeq: player.lastProcessedInputSeq
+      lastProcessedInputSeq: player.lastProcessedInputSeq,
+      collisionCount: player.collisionCount,
+      totalFartMs: Math.round(player.totalFartMs)
     };
   }
 
-  private broadcastSnapshot(): void {
-    if (this.getPlayerCount() === 0) return;
+  private computeRaceProgress(room: LobbyRoom, map: GameMapDef): number {
+    return sampleRiverCorridors(
+      room.raft.x,
+      room.raft.z,
+      map.waypoints,
+      map.shortcutWaypoints
+    ).progress;
+  }
 
-    const map = this.getCurrentMap();
+  private sendWelcome(ws: WebSocket, room: LobbyRoom, slot: PlayerSlot): void {
+    const map = getMapById(room.mapId);
+    this.send(ws, {
+      type: 'welcome',
+      roomCode: room.code,
+      lobbyName: room.name,
+      playerId: slot.id,
+      hostPlayerId: room.hostPlayerId,
+      sessionId: slot.sessionId,
+      tickRate: TICK_RATE,
+      maxPlayers: MAX_PLAYERS,
+      serverTime: Date.now(),
+      phase: room.phase,
+      mapId: room.mapId,
+      buoySkin: room.buoySkin,
+      settings: room.settings,
+      lives: room.lives,
+      maxLives: room.settings.livesMax,
+      countdownMs: room.countdownMs,
+      checkpointIndex: room.checkpointIndex,
+      raceProgress: this.computeRaceProgress(room, map),
+      distanceTravelled: Math.round(room.distanceTravelled),
+      sectorCount: room.sectorCount,
+      player: this.serializePlayer(room, slot),
+      raft: room.raft
+    });
+  }
+
+  private broadcastSnapshot(room: LobbyRoom): void {
+    if (this.countConnected(room) === 0) return;
+    const map = getMapById(room.mapId);
     const nowMs = Date.now();
     const snapshot: ServerMessage = {
       type: 'snapshot',
       tick: this.tick,
       serverTime: nowMs,
       actualTickRate: this.measuredTickRate,
-      hostPlayerId: this.getHostPlayerId(),
-      phase: this.phase,
-      mapId: this.mapId,
-      checkpointIndex: this.checkpointIndex,
-      raceProgress: this.computeRaceProgress(map),
-      matchElapsedMs: this.phase === 'racing' ? nowMs - this.matchStartTimeMs : 0,
-      finishTimeMs: this.finishTimeMs,
-      sectorCount: this.sectorCount,
-      raft: this.raft,
-      players: Array.from(this.players.values(), (p) => this.serializePlayer(p))
+      roomCode: room.code,
+      lobbyName: room.name,
+      hostPlayerId: room.hostPlayerId,
+      phase: room.phase,
+      raceResult: room.raceResult,
+      mapId: room.mapId,
+      buoySkin: room.buoySkin,
+      settings: room.settings,
+      lives: room.lives,
+      maxLives: room.settings.livesMax,
+      invulnerableMs: Math.round(room.invulnerableMs),
+      countdownMs: Math.round(room.countdownMs),
+      checkpointIndex: room.checkpointIndex,
+      raceProgress: this.computeRaceProgress(room, map),
+      distanceTravelled: Math.round(room.distanceTravelled),
+      matchElapsedMs:
+        room.phase === 'racing'
+          ? nowMs - room.matchStartTimeMs
+          : room.finishTimeMs ?? 0,
+      finishTimeMs: room.finishTimeMs,
+      sectorCount: room.sectorCount,
+      raft: room.raft,
+      players: Array.from(room.players.values(), (p) => this.serializePlayer(room, p))
     };
 
     const payload = JSON.stringify(snapshot);
-    for (const player of this.players.values()) {
+    for (const player of room.players.values()) {
       if (player.ws && player.ws.readyState === WebSocket.OPEN) {
         player.ws.send(payload);
       }
     }
   }
 
-  private broadcast(msg: ServerMessage): void {
-    const payload = JSON.stringify(msg);
-    for (const player of this.players.values()) {
+  private broadcastNotification(
+    room: LobbyRoom,
+    kind: Extract<ServerMessage, { type: 'notification' }>['kind'],
+    message: string
+  ): void {
+    const payload = JSON.stringify({ type: 'notification', kind, message } satisfies ServerMessage);
+    for (const player of room.players.values()) {
       if (player.ws && player.ws.readyState === WebSocket.OPEN) {
         player.ws.send(payload);
       }

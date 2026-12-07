@@ -1,4 +1,4 @@
-import { INTERPOLATION_DELAY_MS } from '../shared/constants.js';
+import { AccessoryId, AnimalSpecies, INTERPOLATION_DELAY_MS } from '../shared/constants.js';
 import type { PlayerNetState, RaftState } from '../shared/protocol.js';
 import { createInitialRaftState, normalizeAngle } from '../shared/simulation.js';
 
@@ -6,7 +6,9 @@ export interface RenderablePlayer {
   id: number;
   name: string;
   color: string;
-  species: string;
+  species: AnimalSpecies;
+  accessory: AccessoryId;
+  spectating: boolean;
   sectorIndex: number;
   sectorCount: number;
   connected: boolean;
@@ -65,7 +67,7 @@ export class RemoteInterpolator {
 
     const playerMap = new Map<number, PlayerNetState>();
     for (const p of players) {
-      if (p.id !== localPlayerId) {
+      if (p.id !== localPlayerId && !p.spectating) {
         playerMap.set(p.id, p);
       }
     }
@@ -143,6 +145,8 @@ export class RemoteInterpolator {
           name: b.name,
           color: b.color,
           species: b.species,
+          accessory: b.accessory,
+          spectating: b.spectating,
           sectorIndex: b.sectorIndex,
           sectorCount: b.sectorCount,
           connected: b.connected,

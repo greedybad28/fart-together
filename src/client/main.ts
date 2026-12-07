@@ -1,8 +1,27 @@
 import './style.css';
 import QRCode from 'qrcode';
-import { CAMERA_DEFAULTS, FIXED_DT, MAX_PLAYERS, PLAYER_PHYSICS } from '../shared/constants.js';
+import {
+  ACCESSORY_LIST,
+  BUOY_SKINS,
+  BuoySkinId,
+  CAMERA_DEFAULTS,
+  FIXED_DT,
+  MAX_PLAYERS,
+  PLAYER_COLOR_PALETTE,
+  PLAYER_PHYSICS,
+  PLAYER_THEMES
+} from '../shared/constants.js';
 import { DEFAULT_MAP_ID, MapId, getMapById } from '../shared/maps.js';
-import type { InputState, MatchPhase, RaftState } from '../shared/protocol.js';
+import type {
+  InputState,
+  LobbySettings,
+  LobbySummary,
+  MatchPhase,
+  PlayerCustomization,
+  PlayerNetState,
+  RaceResult,
+  RaftState
+} from '../shared/protocol.js';
 import { createInitialRaftState, worldToRaftLocal } from '../shared/simulation.js';
 import { RemoteInterpolator, RenderablePlayer } from './interpolation.js';
 import { NetClient } from './netClient.js';
@@ -11,6 +30,15 @@ import { BoatWorldRenderer } from './renderer.js';
 import { MultiTouchController } from './touchControls.js';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+
+// Screens
+const menuScreen = document.getElementById('menu-screen') as HTMLElement;
+const lobbyScreen = document.getElementById('lobby-screen') as HTMLElement;
+const postgameScreen = document.getElementById('postgame-screen') as HTMLElement;
+const topChrome = document.getElementById('top-chrome') as HTMLElement;
+
+// HUD
+const hudLives = document.getElementById('hud-lives') as HTMLElement;
 const hudColorDot = document.getElementById('hud-color-dot') as HTMLElement;
 const hudZone = document.getElementById('hud-zone') as HTMLElement;
 const hudGasFill = document.getElementById('hud-gas-fill') as HTMLElement;
@@ -19,25 +47,90 @@ const hudPing = document.getElementById('hud-ping') as HTMLElement;
 const hudPlayers = document.getElementById('hud-players') as HTMLElement;
 const hudTickRate = document.getElementById('hud-tickrate') as HTMLElement;
 
-const matchActionBtn = document.getElementById('match-action-btn') as HTMLButtonElement;
 const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const lobbyBtn = document.getElementById('lobby-btn') as HTMLButtonElement;
-const cameraBtn = document.getElementById('camera-btn') as HTMLButtonElement;
-
+const settingsRaceBtn = document.getElementById('settings-race-btn') as HTMLButtonElement;
+const openQrRaceBtn = document.getElementById('open-qr-race-btn') as HTMLButtonElement;
 const raceBar = document.getElementById('race-bar') as HTMLElement;
 const raceMapName = document.getElementById('race-map-name') as HTMLElement;
 const raceCp = document.getElementById('race-cp') as HTMLElement;
 const raceProgressFill = document.getElementById('race-progress-fill') as HTMLElement;
 const racePct = document.getElementById('race-pct') as HTMLElement;
 const raceTimer = document.getElementById('race-timer') as HTMLElement;
+const spectatorBanner = document.getElementById('spectator-banner') as HTMLElement;
+const countdownOverlay = document.getElementById('countdown-overlay') as HTMLElement;
+const countdownNumber = document.getElementById('countdown-number') as HTMLElement;
+const toastBanner = document.getElementById('toast-banner') as HTMLElement;
+const controlsHint = document.getElementById('controls-hint') as HTMLElement;
 
-const lobbyMapStrip = document.getElementById('lobby-map-strip') as HTMLElement;
-const lobbySelectedTitle = document.getElementById('lobby-selected-title') as HTMLElement;
-const lobbySelectedDiff = document.getElementById('lobby-selected-diff') as HTMLElement;
-const lobbyHostNote = document.getElementById('lobby-host-note') as HTMLElement;
+// Menu elements
+const menuNicknameInput = document.getElementById('menu-nickname') as HTMLInputElement;
+const menuAvatarBadge = document.getElementById('menu-avatar-badge') as HTMLElement;
+const menuCustomizeBtn = document.getElementById('menu-customize-btn') as HTMLButtonElement;
+const menuLobbyNameInput = document.getElementById('menu-lobby-name') as HTMLInputElement;
+const createLobbyBtn = document.getElementById('create-lobby-btn') as HTMLButtonElement;
+const menuRoomCodeInput = document.getElementById('menu-room-code') as HTMLInputElement;
+const joinLobbyBtn = document.getElementById('join-lobby-btn') as HTMLButtonElement;
+const menuError = document.getElementById('menu-error') as HTMLElement;
+const refreshLobbiesBtn = document.getElementById('refresh-lobbies-btn') as HTMLButtonElement;
+const activeLobbiesList = document.getElementById('active-lobbies-list') as HTMLElement;
+const howtoBtn = document.getElementById('howto-btn') as HTMLButtonElement;
+const menuSettingsBtn = document.getElementById('menu-settings-btn') as HTMLButtonElement;
 
-const cameraOverlay = document.getElementById('camera-overlay') as HTMLElement;
-const closeCameraBtn = document.getElementById('close-camera-btn') as HTMLButtonElement;
+// Lobby elements
+const lobbyTitle = document.getElementById('lobby-title') as HTMLElement;
+const lobbyCodeBadge = document.getElementById('lobby-code-badge') as HTMLElement;
+const lobbyCountBadge = document.getElementById('lobby-count-badge') as HTMLElement;
+const lobbyPingBadge = document.getElementById('lobby-ping-badge') as HTMLElement;
+const lobbyInviteBtn = document.getElementById('lobby-invite-btn') as HTMLButtonElement;
+const lobbyLeaveBtn = document.getElementById('lobby-leave-btn') as HTMLButtonElement;
+const lobbyCustomizeBtn = document.getElementById('lobby-customize-btn') as HTMLButtonElement;
+const lobbyRosterList = document.getElementById('lobby-roster-list') as HTMLElement;
+const skinHostHint = document.getElementById('skin-host-hint') as HTMLElement;
+const skinSelector = document.getElementById('skin-selector') as HTMLElement;
+const hostSettingsBox = document.getElementById('host-settings-box') as HTMLElement;
+const settingDamageChk = document.getElementById('setting-damage-chk') as HTMLInputElement;
+const settingLivesSel = document.getElementById('setting-lives-sel') as HTMLSelectElement;
+const lobbyStatusText = document.getElementById('lobby-status-text') as HTMLElement;
+const lobbyError = document.getElementById('lobby-error') as HTMLElement;
+const readyBtn = document.getElementById('ready-btn') as HTMLButtonElement;
+const startGameBtn = document.getElementById('start-game-btn') as HTMLButtonElement;
+
+// Post-game elements
+const postgameTitle = document.getElementById('postgame-title') as HTMLElement;
+const postgameSubtitle = document.getElementById('postgame-subtitle') as HTMLElement;
+const postgameHostBadge = document.getElementById('postgame-host-badge') as HTMLElement;
+const statTime = document.getElementById('stat-time') as HTMLElement;
+const statCp = document.getElementById('stat-cp') as HTMLElement;
+const statDist = document.getElementById('stat-dist') as HTMLElement;
+const statLives = document.getElementById('stat-lives') as HTMLElement;
+const postgamePlayersList = document.getElementById('postgame-players-list') as HTMLElement;
+const postgameSkinRow = document.getElementById('postgame-skin-row') as HTMLElement;
+const postgameSkinPills = document.getElementById('postgame-skin-pills') as HTMLElement;
+const postgamePlayAgainBtn = document.getElementById('postgame-play-again-btn') as HTMLButtonElement;
+const postgameLobbyBtn = document.getElementById('postgame-lobby-btn') as HTMLButtonElement;
+const postgameLeaveBtn = document.getElementById('postgame-leave-btn') as HTMLButtonElement;
+const postgameWaitNote = document.getElementById('postgame-wait-note') as HTMLElement;
+
+// Modals
+const customizeModal = document.getElementById('customize-modal') as HTMLElement;
+const closeCustomizeBtn = document.getElementById('close-customize-btn') as HTMLButtonElement;
+const custNameInput = document.getElementById('cust-name-input') as HTMLInputElement;
+const custSpeciesGrid = document.getElementById('cust-species-grid') as HTMLElement;
+const custColorGrid = document.getElementById('cust-color-grid') as HTMLElement;
+const custAccGrid = document.getElementById('cust-acc-grid') as HTMLElement;
+
+const confirmHostModal = document.getElementById('confirm-host-modal') as HTMLElement;
+const confirmHostText = document.getElementById('confirm-host-text') as HTMLElement;
+const cancelHostBtn = document.getElementById('cancel-host-btn') as HTMLButtonElement;
+const confirmHostBtn = document.getElementById('confirm-host-btn') as HTMLButtonElement;
+
+const howtoModal = document.getElementById('howto-modal') as HTMLElement;
+const closeHowtoBtn = document.getElementById('close-howto-btn') as HTMLButtonElement;
+
+const settingsModal = document.getElementById('settings-modal') as HTMLElement;
+const closeSettingsBtn = document.getElementById('close-settings-btn') as HTMLButtonElement;
+const settingTouchChk = document.getElementById('setting-touch-chk') as HTMLInputElement;
 const resetCameraBtn = document.getElementById('reset-camera-btn') as HTMLButtonElement;
 const camDistInput = document.getElementById('cam-dist-input') as HTMLInputElement;
 const camHeightInput = document.getElementById('cam-height-input') as HTMLInputElement;
@@ -46,27 +139,19 @@ const camDistVal = document.getElementById('cam-dist-val') as HTMLElement;
 const camHeightVal = document.getElementById('cam-height-val') as HTMLElement;
 const camFovVal = document.getElementById('cam-fov-val') as HTMLElement;
 
-const controlsHint = document.getElementById('controls-hint') as HTMLElement;
-const toggleTouchBtn = document.getElementById('toggle-touch-btn') as HTMLButtonElement;
-const openQrBtn = document.getElementById('open-qr-btn') as HTMLButtonElement;
-const joinQrBtn = document.getElementById('join-qr-btn') as HTMLButtonElement;
-const closeQrBtn = document.getElementById('close-qr-btn') as HTMLButtonElement;
 const qrOverlay = document.getElementById('qr-overlay') as HTMLElement;
+const closeQrBtn = document.getElementById('close-qr-btn') as HTMLButtonElement;
+const qrRoomCodeEl = document.getElementById('qr-room-code') as HTMLElement;
 const qrSvgContainer = document.getElementById('qr-svg-container') as HTMLElement;
 const qrUrlList = document.getElementById('qr-url-list') as HTMLElement;
 
 const rotateOverlay = document.getElementById('rotate-overlay') as HTMLElement;
 const dismissRotateBtn = document.getElementById('dismiss-rotate-btn') as HTMLButtonElement;
 
-const joinOverlay = document.getElementById('join-overlay') as HTMLElement;
-const joinForm = document.getElementById('join-form') as HTMLFormElement;
-const nicknameInput = document.getElementById('nickname-input') as HTMLInputElement;
-const joinError = document.getElementById('join-error') as HTMLElement;
-const joinButton = document.getElementById('join-button') as HTMLButtonElement;
-
 const disconnectOverlay = document.getElementById('disconnect-overlay') as HTMLElement;
 const disconnectTitle = document.getElementById('disconnect-title') as HTMLElement;
 const disconnectReason = document.getElementById('disconnect-reason') as HTMLElement;
+const disconnectMenuBtn = document.getElementById('disconnect-menu-btn') as HTMLButtonElement;
 const reconnectButton = document.getElementById('reconnect-button') as HTMLButtonElement;
 
 const renderer = new BoatWorldRenderer(canvas);
@@ -92,47 +177,115 @@ function getOrCreateSessionId(): string {
 }
 
 const sessionId = getOrCreateSessionId();
-let predictor: LocalPredictor | null = null;
+const savedCust = (() => {
+  try {
+    const raw = sessionStorage.getItem('ft_customization');
+    return raw ? (JSON.parse(raw) as Partial<PlayerCustomization>) : {};
+  } catch {
+    return {};
+  }
+})();
+
+const myCustomization: PlayerCustomization = {
+  name:
+    savedCust.name ||
+    sessionStorage.getItem('ft_nickname') ||
+    `Crew-${Math.floor(10 + Math.random() * 89)}`,
+  species: savedCust.species || PLAYER_THEMES[0].species,
+  color: savedCust.color || PLAYER_COLOR_PALETTE[0],
+  accessory: savedCust.accessory || 'none'
+};
+
+menuNicknameInput.value = myCustomization.name;
+const urlParams = new URLSearchParams(window.location.search);
+const inviteRoomParam = (urlParams.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+if (inviteRoomParam) {
+  menuRoomCodeInput.value = inviteRoomParam;
+}
+
+let inRoom = false;
+let currentRoomCode = '';
+let currentLobbyName = '';
 let localPlayerId: number | null = null;
+let hostPlayerId = 0;
+let predictor: LocalPredictor | null = null;
 let latestRaft: RaftState = createInitialRaftState();
-let matchPhase: MatchPhase = 'waiting';
+let matchPhase: MatchPhase = 'lobby';
+let raceResult: RaceResult = null;
 let currentMapId: MapId = DEFAULT_MAP_ID;
+let currentSkin: BuoySkinId = 'classic';
+let lobbySettings: LobbySettings = { livesMax: 3, damageEnabled: true };
+let sharedLives = 3;
+let maxLives = 3;
+let invulnerableMs = 0;
+let countdownMs = 0;
 let checkpointIndex = 0;
 let raceProgress = 0;
+let distanceTravelled = 0;
 let matchElapsedMs = 0;
 let finishTimeMs: number | null = null;
 let sectorCount = 1;
 let maxPlayers = MAX_PLAYERS;
-let connectedPlayerCount = 0;
 let serverTickRate = 60;
 let pingMs: number | null = null;
-let hasJoinedSession = false;
-let autoReconnectPending = false;
+let latestPlayers: PlayerNetState[] = [];
+let pendingTransferTarget: { id: number; name: string } | null = null;
+let openActionMenuForId: number | null = null;
 let rotateDismissed = false;
+let toastTimer: number | null = null;
+let reconnectTimer: number | null = null;
 
-let lastNickname =
-  sessionStorage.getItem('ft_nickname') || `Crew-${Math.floor(10 + Math.random() * 89)}`;
-nicknameInput.value = lastNickname;
+function saveCustomization(): void {
+  sessionStorage.setItem('ft_nickname', myCustomization.name);
+  sessionStorage.setItem('ft_customization', JSON.stringify(myCustomization));
+  updateMenuAvatarPreview();
+}
+
+function updateMenuAvatarPreview(): void {
+  const theme = PLAYER_THEMES.find((t) => t.species === myCustomization.species) ?? PLAYER_THEMES[0];
+  menuAvatarBadge.textContent = `${theme.label}${myCustomization.accessory !== 'none' ? ` • ${myCustomization.accessory}` : ''}`;
+  menuAvatarBadge.style.borderColor = myCustomization.color;
+  menuAvatarBadge.style.color = myCustomization.color;
+}
+updateMenuAvatarPreview();
+
+function showToast(message: string): void {
+  toastBanner.textContent = message;
+  toastBanner.hidden = false;
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastBanner.hidden = true;
+  }, 3200);
+}
 
 const pressedKeys = new Set<string>();
 
 function isTypingInField(): boolean {
   const active = document.activeElement;
-  return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+  return (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement
+  );
 }
 
 function isBlockingOverlayVisible(): boolean {
   return (
-    !joinOverlay.hidden ||
-    !disconnectOverlay.hidden ||
+    !menuScreen.hidden ||
+    !lobbyScreen.hidden ||
+    !postgameScreen.hidden ||
+    !customizeModal.hidden ||
+    !confirmHostModal.hidden ||
+    !howtoModal.hidden ||
+    !settingsModal.hidden ||
     !qrOverlay.hidden ||
     !rotateOverlay.hidden ||
-    !cameraOverlay.hidden
+    !disconnectOverlay.hidden
   );
 }
 
 function readInputState(raftAngle: number): InputState {
-  if (isTypingInField() || isBlockingOverlayVisible()) {
+  if (isTypingInField() || isBlockingOverlayVisible() || matchPhase !== 'racing') {
     return { moveX: 0, moveZ: 0, fart: false };
   }
 
@@ -162,7 +315,7 @@ function readInputState(raftAngle: number): InputState {
   const cosCam = Math.cos(camYaw);
   const sinCam = Math.sin(camYaw);
   const worldX = screenX * cosCam + screenY * sinCam;
-  const worldZ = -screenX * sinCam + screenY * cosCam;
+  const worldZ = -screenX * sinCam + worldYFromScreen(screenY, cosCam);
   const local = worldToRaftLocal(worldX, worldZ, raftAngle);
 
   return {
@@ -170,6 +323,10 @@ function readInputState(raftAngle: number): InputState {
     moveZ: local.z,
     fart: kbFart || touch.fart
   };
+}
+
+function worldYFromScreen(screenY: number, cosCam: number): number {
+  return screenY * cosCam;
 }
 
 function clearAllInputs(): void {
@@ -213,19 +370,96 @@ dismissRotateBtn.addEventListener('click', () => {
 });
 checkOrientationPrompt();
 
-function syncControlsHint(): void {
-  controlsHint.hidden = touchControls.isVisible();
+// Customize Modal Logic
+function openCustomizeModal(): void {
+  custNameInput.value = myCustomization.name;
+  renderCustomizeChips();
+  customizeModal.hidden = false;
 }
 
-toggleTouchBtn.addEventListener('click', () => {
-  touchControls.setVisible(!touchControls.isVisible());
-  syncControlsHint();
-});
-syncControlsHint();
+function renderCustomizeChips(): void {
+  custSpeciesGrid.innerHTML = '';
+  for (const theme of PLAYER_THEMES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pick-chip${myCustomization.species === theme.species ? ' selected' : ''}`;
+    btn.textContent = theme.label;
+    btn.addEventListener('click', () => {
+      myCustomization.species = theme.species;
+      saveCustomization();
+      renderCustomizeChips();
+      if (inRoom) netClient.sendCustomize({ species: theme.species });
+    });
+    custSpeciesGrid.appendChild(btn);
+  }
 
-// Camera Tuning Controls
-function syncCameraSliders(): void {
+  custColorGrid.innerHTML = '';
+  for (const hex of PLAYER_COLOR_PALETTE) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `color-swatch-btn${myCustomization.color === hex ? ' selected' : ''}`;
+    btn.style.background = hex;
+    btn.title = hex;
+    btn.addEventListener('click', () => {
+      myCustomization.color = hex;
+      saveCustomization();
+      renderCustomizeChips();
+      if (inRoom) netClient.sendCustomize({ color: hex });
+    });
+    custColorGrid.appendChild(btn);
+  }
+
+  custAccGrid.innerHTML = '';
+  for (const acc of ACCESSORY_LIST) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pick-chip${myCustomization.accessory === acc.id ? ' selected' : ''}`;
+    btn.textContent = acc.label;
+    btn.addEventListener('click', () => {
+      myCustomization.accessory = acc.id;
+      saveCustomization();
+      renderCustomizeChips();
+      if (inRoom) netClient.sendCustomize({ accessory: acc.id });
+    });
+    custAccGrid.appendChild(btn);
+  }
+}
+
+custNameInput.addEventListener('input', () => {
+  const cleaned = custNameInput.value.trim().slice(0, 16);
+  if (cleaned) {
+    myCustomization.name = cleaned;
+    menuNicknameInput.value = cleaned;
+    saveCustomization();
+    if (inRoom) netClient.sendCustomize({ name: cleaned });
+  }
+});
+
+menuNicknameInput.addEventListener('input', () => {
+  const cleaned = menuNicknameInput.value.trim().slice(0, 16);
+  if (cleaned) {
+    myCustomization.name = cleaned;
+    saveCustomization();
+  }
+});
+
+menuCustomizeBtn.addEventListener('click', openCustomizeModal);
+lobbyCustomizeBtn.addEventListener('click', openCustomizeModal);
+closeCustomizeBtn.addEventListener('click', () => {
+  customizeModal.hidden = true;
+});
+
+// How To Play & Settings Modals
+howtoBtn.addEventListener('click', () => {
+  howtoModal.hidden = false;
+});
+closeHowtoBtn.addEventListener('click', () => {
+  howtoModal.hidden = true;
+});
+
+function syncSettingsModal(): void {
   const cfg = renderer.getCameraConfig();
+  settingTouchChk.checked = touchControls.isVisible();
   camDistInput.value = String(cfg.distance);
   camHeightInput.value = String(cfg.height);
   camFovInput.value = String(cfg.fov);
@@ -234,16 +468,24 @@ function syncCameraSliders(): void {
   camFovVal.textContent = String(cfg.fov);
 }
 
-cameraBtn.addEventListener('click', () => {
-  syncCameraSliders();
-  cameraOverlay.hidden = false;
+menuSettingsBtn.addEventListener('click', () => {
+  syncSettingsModal();
+  settingsModal.hidden = false;
 });
-closeCameraBtn.addEventListener('click', () => {
-  cameraOverlay.hidden = true;
+settingsRaceBtn.addEventListener('click', () => {
+  syncSettingsModal();
+  settingsModal.hidden = false;
+});
+closeSettingsBtn.addEventListener('click', () => {
+  settingsModal.hidden = true;
+});
+settingTouchChk.addEventListener('change', () => {
+  touchControls.setVisible(settingTouchChk.checked);
+  syncControlsHint();
 });
 resetCameraBtn.addEventListener('click', () => {
   renderer.setCameraConfig({ ...CAMERA_DEFAULTS });
-  syncCameraSliders();
+  syncSettingsModal();
 });
 camDistInput.addEventListener('input', () => {
   const distance = Number(camDistInput.value);
@@ -261,12 +503,36 @@ camFovInput.addEventListener('input', () => {
   camFovVal.textContent = String(fov);
 });
 
+function syncControlsHint(): void {
+  const inActivePlay = inRoom && (matchPhase === 'racing' || matchPhase === 'countdown');
+  controlsHint.hidden = !inActivePlay || touchControls.isVisible();
+  if (!inActivePlay) {
+    touchControls.setVisible(false);
+  }
+}
+
+// Host Transfer Confirmation Modal
+cancelHostBtn.addEventListener('click', () => {
+  pendingTransferTarget = null;
+  confirmHostModal.hidden = true;
+});
+confirmHostBtn.addEventListener('click', () => {
+  if (pendingTransferTarget && netClient.isOpen()) {
+    netClient.sendTransferHost(pendingTransferTarget.id);
+  }
+  pendingTransferTarget = null;
+  confirmHostModal.hidden = true;
+});
+
+// Invite QR Modal
 async function openQrModal(): Promise<void> {
   qrOverlay.hidden = false;
+  qrRoomCodeEl.textContent = currentRoomCode || '----';
   qrSvgContainer.textContent = 'Generating...';
   qrUrlList.innerHTML = '';
 
-  let joinUrl = window.location.origin;
+  const roomSuffix = currentRoomCode ? `/?room=${currentRoomCode}` : '/';
+  let joinUrl = `${window.location.origin}${roomSuffix}`;
   let urls: string[] = [joinUrl];
 
   try {
@@ -274,10 +540,10 @@ async function openQrModal(): Promise<void> {
     if (res.ok) {
       const info = (await res.json()) as { lanUrls?: string[]; localUrl?: string };
       if (info.lanUrls && info.lanUrls.length > 0) {
-        urls = info.lanUrls;
-        joinUrl = info.lanUrls[0];
+        urls = info.lanUrls.map((u) => `${u}${roomSuffix}`);
+        joinUrl = urls[0];
       } else if (info.localUrl) {
-        urls = [info.localUrl];
+        urls = [`${info.localUrl}${roomSuffix}`];
       }
     }
   } catch {
@@ -303,106 +569,459 @@ async function openQrModal(): Promise<void> {
   }
 }
 
-openQrBtn.addEventListener('click', () => {
-  void openQrModal();
-});
-joinQrBtn.addEventListener('click', () => {
-  void openQrModal();
-});
+lobbyInviteBtn.addEventListener('click', () => void openQrModal());
+openQrRaceBtn.addEventListener('click', () => void openQrModal());
 closeQrBtn.addEventListener('click', () => {
   qrOverlay.hidden = true;
 });
 
-function updateHudMeta(): void {
-  hudPlayers.textContent = `${connectedPlayerCount} / ${maxPlayers}`;
+// Active Lobbies List Rendering
+function renderActiveLobbies(lobbies: LobbySummary[]): void {
+  activeLobbiesList.innerHTML = '';
+  if (lobbies.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'lobby-row-meta';
+    empty.textContent = 'No active lobbies yet. Create one to start!';
+    activeLobbiesList.appendChild(empty);
+    return;
+  }
+
+  for (const lobby of lobbies) {
+    const card = document.createElement('div');
+    card.className = 'lobby-row-card';
+
+    const info = document.createElement('div');
+    info.className = 'lobby-row-info';
+    const title = document.createElement('span');
+    title.className = 'lobby-row-title';
+    title.textContent = `${lobby.name} (${lobby.code})`;
+    const meta = document.createElement('span');
+    meta.className = 'lobby-row-meta';
+    meta.textContent = `Host: ${lobby.hostName} • ${lobby.playerCount}/${lobby.maxPlayers} • ${lobby.phase.toUpperCase()}`;
+    info.append(title, meta);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cartoon-btn btn-blue';
+    btn.textContent = lobby.phase === 'racing' ? 'Watch' : 'Join';
+    btn.addEventListener('click', () => {
+      syncCustNameFromMenu();
+      menuError.hidden = true;
+      netClient.joinLobby(lobby.code, sessionId, myCustomization);
+    });
+
+    card.append(info, btn);
+    activeLobbiesList.appendChild(card);
+  }
+}
+
+function syncCustNameFromMenu(): void {
+  const val = menuNicknameInput.value.trim().slice(0, 16);
+  if (val) {
+    myCustomization.name = val;
+    saveCustomization();
+  }
+}
+
+// Lobby Roster & Skin UI
+let lastLobbyRenderKey = '';
+
+function renderLobbyUI(): void {
+  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
+  const me = latestPlayers.find((p) => p.id === localPlayerId);
+  const connectedParticipants = latestPlayers.filter((p) => p.connected && !p.spectating);
+  const allReady =
+    connectedParticipants.length >= 2 && connectedParticipants.every((p) => p.ready);
+
+  lobbyTitle.textContent = currentLobbyName;
+  lobbyCodeBadge.textContent = currentRoomCode;
+  lobbyCountBadge.textContent = `${connectedParticipants.length} / ${maxPlayers} Players`;
+  lobbyPingBadge.textContent = `Connected • ${pingMs ?? '--'} ms`;
+
+  skinHostHint.textContent = isHost ? '(Host)' : '(Host selects)';
+  hostSettingsBox.style.opacity = isHost ? '1' : '0.7';
+  settingDamageChk.disabled = !isHost;
+  settingLivesSel.disabled = !isHost;
+  settingDamageChk.checked = lobbySettings.damageEnabled;
+  settingLivesSel.value = String(lobbySettings.livesMax);
+
+  if (me) {
+    readyBtn.hidden = me.spectating;
+    readyBtn.textContent = me.ready ? 'Unready' : 'Ready Up!';
+    readyBtn.className = `cartoon-btn ${me.ready ? 'btn-slate' : 'btn-amber'} btn-lg`;
+  }
+
+  startGameBtn.hidden = !isHost;
+  startGameBtn.disabled = !allReady;
+
+  if (connectedParticipants.length < 2) {
+    lobbyStatusText.textContent = 'Need at least 2 connected players to start Cliffhanger.';
+  } else if (!allReady) {
+    const waiting = connectedParticipants.filter((p) => !p.ready).length;
+    lobbyStatusText.textContent = `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to ready up...`;
+  } else {
+    lobbyStatusText.textContent = isHost
+      ? 'Everyone is ready! Tap Start Game to launch!'
+      : 'Everyone is ready! Waiting for host to start...';
+  }
+
+  const renderKey = JSON.stringify({
+    hostPlayerId,
+    localPlayerId,
+    currentSkin,
+    openActionMenuForId,
+    players: latestPlayers.map((p) => [
+      p.id,
+      p.name,
+      p.species,
+      p.color,
+      p.accessory,
+      p.ready,
+      p.connected,
+      p.spectating,
+      p.pingMs
+    ])
+  });
+  if (renderKey === lastLobbyRenderKey) return;
+  lastLobbyRenderKey = renderKey;
+
+  // Skin selector
+  skinSelector.innerHTML = '';
+  for (const skin of BUOY_SKINS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `skin-chip${currentSkin === skin.id ? ' selected' : ''}`;
+    btn.textContent = skin.name;
+    btn.disabled = !isHost;
+    btn.addEventListener('click', () => {
+      if (isHost) netClient.sendSelectSkin(skin.id);
+    });
+    skinSelector.appendChild(btn);
+  }
+
+  // Player roster
+  lobbyRosterList.innerHTML = '';
+  for (const p of latestPlayers) {
+    const row = document.createElement('div');
+    row.className = 'roster-item';
+
+    const left = document.createElement('div');
+    left.className = 'roster-left';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'player-swatch';
+    swatch.style.background = p.color;
+
+    const nameCol = document.createElement('div');
+    nameCol.className = 'roster-name-col';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'roster-name';
+    const crown = p.id === hostPlayerId ? '👑 ' : '';
+    const you = p.id === localPlayerId ? ' (You)' : '';
+    nameEl.textContent = `${crown}${p.name}${you}`;
+
+    const theme = PLAYER_THEMES.find((t) => t.species === p.species);
+    const sub = document.createElement('span');
+    sub.className = 'roster-sub';
+    const accLabel = p.accessory !== 'none' ? ` • ${p.accessory}` : '';
+    const statusLabel = !p.connected ? 'Reconnecting...' : p.spectating ? 'Spectating' : `${p.pingMs} ms`;
+    sub.textContent = `${theme?.label ?? p.species}${accLabel} • ${statusLabel}`;
+
+    nameCol.append(nameEl, sub);
+    left.append(swatch, nameCol);
+
+    const right = document.createElement('div');
+    right.className = 'roster-right';
+
+    const readyBadge = document.createElement('span');
+    readyBadge.className = `ready-badge ${p.ready ? 'ready-yes' : 'ready-no'}`;
+    readyBadge.textContent = p.spectating ? 'Spec' : p.ready ? 'Ready' : 'Not Ready';
+    right.appendChild(readyBadge);
+
+    if (isHost && p.id !== localPlayerId) {
+      const wrap = document.createElement('div');
+      wrap.className = 'action-menu-wrap';
+
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button';
+      menuBtn.className = 'mini-btn';
+      menuBtn.textContent = '⋮';
+      menuBtn.title = `Actions for ${p.name}`;
+      menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openActionMenuForId = openActionMenuForId === p.id ? null : p.id;
+        lastLobbyRenderKey = '';
+        renderLobbyUI();
+      });
+
+      const dropdown = document.createElement('div');
+      dropdown.className = 'action-dropdown';
+      dropdown.hidden = openActionMenuForId !== p.id;
+
+      if (p.connected) {
+        const makeHostBtn = document.createElement('button');
+        makeHostBtn.type = 'button';
+        makeHostBtn.className = 'dropdown-item';
+        makeHostBtn.textContent = 'Make Host';
+        makeHostBtn.addEventListener('click', () => {
+          openActionMenuForId = null;
+          pendingTransferTarget = { id: p.id, name: p.name };
+          confirmHostText.textContent = `Transfer party host privileges to ${p.name}?`;
+          confirmHostModal.hidden = false;
+        });
+        dropdown.appendChild(makeHostBtn);
+      }
+
+      const kickBtn = document.createElement('button');
+      kickBtn.type = 'button';
+      kickBtn.className = 'dropdown-item danger';
+      kickBtn.textContent = 'Remove';
+      kickBtn.addEventListener('click', () => {
+        openActionMenuForId = null;
+        netClient.sendKickPlayer(p.id);
+      });
+      dropdown.appendChild(kickBtn);
+
+      wrap.append(menuBtn, dropdown);
+      right.appendChild(wrap);
+    }
+
+    row.append(left, right);
+    lobbyRosterList.appendChild(row);
+  }
+}
+
+document.addEventListener('click', () => {
+  if (openActionMenuForId !== null) {
+    openActionMenuForId = null;
+    lastLobbyRenderKey = '';
+    if (!lobbyScreen.hidden) renderLobbyUI();
+  }
+});
+
+// Post-game UI
+let lastPostgameKey = '';
+
+function renderPostgameUI(): void {
+  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
+  const activeMap = getMapById(currentMapId);
+
+  postgameTitle.textContent =
+    raceResult === 'won' ? 'CLIFFHANGER CONQUERED!' : 'WIPEOUT — OUT OF LIVES!';
+  postgameSubtitle.textContent =
+    raceResult === 'won'
+      ? 'Your crew made it to the canyon finish gate!'
+      : 'The floating ring ran out of shared lives!';
+  postgameHostBadge.textContent = isHost ? 'You are Host' : 'Party Results';
+
+  const secs = finishTimeMs !== null ? (finishTimeMs / 1000).toFixed(2) : '--';
+  statTime.textContent = `${secs}s`;
+  statCp.textContent = `${checkpointIndex} / ${activeMap.checkpoints.length}`;
+  statDist.textContent = `${distanceTravelled} m`;
+  statLives.textContent = `${sharedLives} / ${maxLives}`;
+
+  postgamePlayAgainBtn.hidden = !isHost;
+  postgameLobbyBtn.hidden = !isHost;
+  postgameSkinRow.hidden = !isHost;
+  postgameWaitNote.hidden = isHost;
+
+  const key = JSON.stringify({
+    isHost,
+    currentSkin,
+    raceResult,
+    finishTimeMs,
+    players: latestPlayers.map((p) => [p.id, p.totalFartMs, p.collisionCount])
+  });
+  if (key === lastPostgameKey) return;
+  lastPostgameKey = key;
+
+  postgameSkinPills.innerHTML = '';
+  for (const skin of BUOY_SKINS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `skin-chip${currentSkin === skin.id ? ' selected' : ''}`;
+    btn.textContent = skin.name;
+    btn.addEventListener('click', () => {
+      if (isHost) netClient.sendSelectSkin(skin.id);
+    });
+    postgameSkinPills.appendChild(btn);
+  }
+
+  postgamePlayersList.innerHTML = '';
+  const maxFart = Math.max(1, ...latestPlayers.map((p) => p.totalFartMs));
+  const maxCols = Math.max(1, ...latestPlayers.map((p) => p.collisionCount));
+
+  for (const p of latestPlayers.filter((x) => !x.spectating)) {
+    const card = document.createElement('div');
+    card.className = 'pg-player-card';
+
+    const top = document.createElement('div');
+    top.className = 'pg-player-top';
+    const title = document.createElement('strong');
+    title.style.color = p.color;
+    title.textContent = `${p.id === hostPlayerId ? '👑 ' : ''}${p.name}`;
+
+    const badge = document.createElement('span');
+    badge.className = 'meta-chip';
+    if (p.totalFartMs === maxFart && p.totalFartMs > 0) {
+      badge.textContent = 'Turbo Tooter';
+    } else if (p.collisionCount === maxCols && p.collisionCount > 0) {
+      badge.textContent = 'Wall Magnet';
+    } else {
+      badge.textContent = 'Steady Grip';
+    }
+    top.append(title, badge);
+
+    const stats = document.createElement('div');
+    stats.className = 'pg-player-stats';
+    stats.textContent = `Fart Time: ${(p.totalFartMs / 1000).toFixed(1)}s • Collisions: ${p.collisionCount}`;
+
+    card.append(top, stats);
+    postgamePlayersList.appendChild(card);
+  }
+}
+
+function updateActiveScreenVisibility(): void {
+  if (!inRoom) {
+    menuScreen.hidden = false;
+    lobbyScreen.hidden = true;
+    postgameScreen.hidden = true;
+    topChrome.hidden = true;
+    countdownOverlay.hidden = true;
+    syncControlsHint();
+    return;
+  }
+
+  menuScreen.hidden = true;
+
+  if (matchPhase === 'lobby') {
+    lobbyScreen.hidden = false;
+    postgameScreen.hidden = true;
+    topChrome.hidden = true;
+    countdownOverlay.hidden = true;
+    renderLobbyUI();
+  } else if (matchPhase === 'countdown' || matchPhase === 'racing') {
+    lobbyScreen.hidden = true;
+    postgameScreen.hidden = true;
+    topChrome.hidden = false;
+    countdownOverlay.hidden = matchPhase !== 'countdown';
+    if (matchPhase === 'countdown') {
+      countdownNumber.textContent = String(Math.max(1, Math.ceil(countdownMs / 1000)));
+    }
+    // Auto-show touch UI on touch devices when entering race
+    if (
+      (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0) &&
+      !touchControls.isVisible()
+    ) {
+      touchControls.setVisible(true);
+    }
+    updateRaceHud();
+  } else {
+    lobbyScreen.hidden = true;
+    postgameScreen.hidden = false;
+    topChrome.hidden = true;
+    countdownOverlay.hidden = true;
+    renderPostgameUI();
+  }
+
+  syncControlsHint();
+}
+
+function updateRaceHud(): void {
+  const activeMap = getMapById(currentMapId);
+  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
+  const connectedCount = latestPlayers.filter((p) => p.connected && !p.spectating).length;
+
+  const hearts = '♥'.repeat(Math.max(0, sharedLives)) + '♡'.repeat(Math.max(0, maxLives - sharedLives));
+  hudLives.textContent = hearts;
+  hudPlayers.textContent = `${connectedCount}/${maxPlayers}`;
   hudTickRate.textContent = `${serverTickRate.toFixed(1)} Hz`;
   hudPing.textContent = pingMs !== null ? `${pingMs} ms` : '-- ms';
 
-  const activeMap = getMapById(currentMapId);
-
-  if (predictor) {
+  if (predictor && !predictor.isSpectating()) {
     const count = predictor.getSectorCount();
     const deg = Math.round(360 / Math.max(1, count));
     hudColorDot.style.background = predictor.getColor();
     hudZone.textContent = `Arc ${predictor.getSectorIndex() + 1}/${count} (${deg}°)`;
-
-    if (matchPhase === 'waiting') {
-      matchActionBtn.hidden = false;
-      matchActionBtn.textContent = 'Start Race';
-      restartBtn.hidden = true;
-      lobbyBtn.hidden = true;
-      raceBar.hidden = true;
-      lobbyMapStrip.hidden = false;
-      lobbySelectedTitle.textContent = activeMap.name;
-      lobbySelectedDiff.textContent = `${activeMap.difficulty} • ${activeMap.targetTime}`;
-      lobbyHostNote.textContent = `${activeMap.sectionCount} Sections • Hang onto your ring arc!`;
-    } else {
-      matchActionBtn.hidden = true;
-      restartBtn.hidden = false;
-      lobbyBtn.hidden = false;
-      lobbyMapStrip.hidden = true;
-      raceBar.hidden = false;
-
-      const totalCp = activeMap.checkpoints.length;
-      const pct = Math.round(raceProgress * 100);
-      raceMapName.textContent = activeMap.name;
-      raceCp.textContent = `CP ${checkpointIndex}/${totalCp}`;
-      raceProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, raceProgress)).toFixed(3)})`;
-      racePct.textContent = `${pct}%`;
-
-      if (matchPhase === 'finished') {
-        const secs = finishTimeMs !== null ? (finishTimeMs / 1000).toFixed(2) : '--';
-        raceTimer.textContent = `FINISH ${secs}s`;
-      } else {
-        raceTimer.textContent = `${(matchElapsedMs / 1000).toFixed(1)}s`;
-      }
-    }
   } else {
-    hudZone.textContent = 'Arc --';
     hudColorDot.style.background = '#94a3b8';
-    matchActionBtn.hidden = true;
-    restartBtn.hidden = true;
-    lobbyBtn.hidden = true;
-    raceBar.hidden = true;
-    lobbyMapStrip.hidden = true;
+    hudZone.textContent = 'Spectator';
   }
+
+  spectatorBanner.hidden = !(predictor && predictor.isSpectating());
+  restartBtn.hidden = !isHost;
+  lobbyBtn.hidden = !isHost;
+  raceBar.hidden = false;
+  raceMapName.textContent = activeMap.name;
+  raceCp.textContent = `CP ${checkpointIndex}/${activeMap.checkpoints.length}`;
+  raceProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, raceProgress)).toFixed(3)})`;
+  racePct.textContent = `${Math.round(raceProgress * 100)}%`;
+  raceTimer.textContent = `${(matchElapsedMs / 1000).toFixed(1)}s`;
 }
 
 const netClient = new NetClient({
+  onLobbiesList: (lobbies) => {
+    renderActiveLobbies(lobbies);
+  },
   onWelcome: (msg) => {
+    inRoom = true;
+    currentRoomCode = msg.roomCode;
+    currentLobbyName = msg.lobbyName;
+    sessionStorage.setItem('ft_room_code', currentRoomCode);
+
     localPlayerId = msg.playerId;
+    hostPlayerId = msg.hostPlayerId;
     maxPlayers = msg.maxPlayers;
     serverTickRate = msg.tickRate;
     matchPhase = msg.phase;
     currentMapId = msg.mapId;
+    currentSkin = msg.buoySkin;
+    lobbySettings = msg.settings;
+    sharedLives = msg.lives;
+    maxLives = msg.maxLives;
+    countdownMs = msg.countdownMs;
     checkpointIndex = msg.checkpointIndex;
     raceProgress = msg.raceProgress;
+    distanceTravelled = msg.distanceTravelled;
     sectorCount = msg.sectorCount;
     latestRaft = msg.raft;
+    latestPlayers = [msg.player];
     predictor = new LocalPredictor(msg.player);
     interpolator.clear();
-    hasJoinedSession = true;
-    autoReconnectPending = false;
 
-    joinOverlay.hidden = true;
+    menuError.hidden = true;
+    lobbyError.hidden = true;
     disconnectOverlay.hidden = true;
-    joinError.hidden = true;
-    joinButton.disabled = false;
-    joinButton.textContent = 'Grab the Ring';
-    connectedPlayerCount = Math.max(1, connectedPlayerCount);
-    updateHudMeta();
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
+    updateActiveScreenVisibility();
   },
   onSnapshot: (msg) => {
-    connectedPlayerCount = msg.players.filter((p) => p.connected).length;
+    currentRoomCode = msg.roomCode;
+    currentLobbyName = msg.lobbyName;
+    hostPlayerId = msg.hostPlayerId;
     serverTickRate = msg.actualTickRate;
     matchPhase = msg.phase;
+    raceResult = msg.raceResult;
     currentMapId = msg.mapId;
+    currentSkin = msg.buoySkin;
+    lobbySettings = msg.settings;
+    sharedLives = msg.lives;
+    maxLives = msg.maxLives;
+    invulnerableMs = msg.invulnerableMs;
+    countdownMs = msg.countdownMs;
     checkpointIndex = msg.checkpointIndex;
     raceProgress = msg.raceProgress;
+    distanceTravelled = msg.distanceTravelled;
     matchElapsedMs = msg.matchElapsedMs;
     finishTimeMs = msg.finishTimeMs;
     sectorCount = msg.sectorCount;
     latestRaft = msg.raft;
+    latestPlayers = msg.players;
 
     if (localPlayerId !== null && predictor) {
       const ownState = msg.players.find((p) => p.id === localPlayerId);
@@ -412,58 +1031,160 @@ const netClient = new NetClient({
     }
 
     interpolator.pushSnapshot(msg.serverTime, msg.raft, msg.players, localPlayerId);
-    updateHudMeta();
+    updateActiveScreenVisibility();
   },
-  onPlayerLeft: () => {
-    // Handled via snapshot
+  onNotification: (msg) => {
+    showToast(msg.message);
+  },
+  onLeftLobby: (msg) => {
+    inRoom = false;
+    currentRoomCode = '';
+    sessionStorage.removeItem('ft_room_code');
+    localPlayerId = null;
+    predictor = null;
+    latestPlayers = [];
+    interpolator.clear();
+    clearAllInputs();
+    updateActiveScreenVisibility();
+    netClient.requestLobbies();
+    if (msg.reason === 'kicked') {
+      menuError.textContent = msg.message;
+      menuError.hidden = false;
+    }
   },
   onPingUpdate: (rtt) => {
     pingMs = rtt;
-    updateHudMeta();
+    if (!lobbyScreen.hidden) {
+      lobbyPingBadge.textContent = `Connected • ${rtt} ms`;
+    } else if (!topChrome.hidden) {
+      hudPing.textContent = `${rtt} ms`;
+    }
   },
-  onServerError: (_code, message) => {
-    autoReconnectPending = false;
-    joinError.textContent = message;
-    joinError.hidden = false;
-    joinButton.disabled = false;
-    joinButton.textContent = 'Grab the Ring';
-    joinOverlay.hidden = false;
-    disconnectOverlay.hidden = true;
+  onServerError: (code, message) => {
+    if (!inRoom) {
+      menuError.textContent = message;
+      menuError.hidden = false;
+    } else if (!lobbyScreen.hidden) {
+      lobbyError.textContent = message;
+      lobbyError.hidden = false;
+    } else {
+      showToast(message);
+    }
+    if (code === 'ROOM_NOT_FOUND') {
+      sessionStorage.removeItem('ft_room_code');
+    }
   },
   onDisconnect: (reason) => {
-    predictor = null;
-    localPlayerId = null;
-    connectedPlayerCount = 0;
-    pingMs = null;
-    interpolator.clear();
     clearAllInputs();
-    updateHudMeta();
-
-    if (document.hidden) {
-      autoReconnectPending = true;
-      disconnectTitle.textContent = 'Paused in Background';
-      disconnectReason.textContent = 'Will reconnect automatically when you return.';
-    } else {
-      disconnectTitle.textContent = 'Disconnected';
-      disconnectReason.textContent = reason;
+    if (!inRoom) {
+      menuError.textContent = reason;
+      menuError.hidden = false;
+      return;
     }
+
+    disconnectTitle.textContent = document.hidden ? 'Paused in Background' : 'Connection Lost';
+    disconnectReason.textContent =
+      'Lost connection to the LAN server. Attempting automatic reconnection...';
     disconnectOverlay.hidden = false;
+    scheduleAutoReconnect();
   }
 });
 
-matchActionBtn.addEventListener('click', () => {
-  if (netClient.isOpen()) {
-    netClient.sendStartMatch();
+function scheduleAutoReconnect(): void {
+  if (!inRoom || !currentRoomCode || netClient.isOpen()) return;
+  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    if (inRoom && currentRoomCode && !netClient.isOpen()) {
+      netClient.joinLobby(currentRoomCode, sessionId, myCustomization);
+    }
+  }, 1500);
+}
+
+// Button handlers
+createLobbyBtn.addEventListener('click', () => {
+  syncCustNameFromMenu();
+  menuError.hidden = true;
+  const lobbyName = menuLobbyNameInput.value.trim().slice(0, 24) || undefined;
+  netClient.createLobby(lobbyName, sessionId, myCustomization);
+});
+
+joinLobbyBtn.addEventListener('click', () => {
+  syncCustNameFromMenu();
+  menuError.hidden = true;
+  const code = menuRoomCodeInput.value.trim().toUpperCase();
+  if (!code) {
+    menuError.textContent = 'Enter a room code to join.';
+    menuError.hidden = false;
+    return;
+  }
+  netClient.joinLobby(code, sessionId, myCustomization);
+});
+
+refreshLobbiesBtn.addEventListener('click', () => {
+  netClient.requestLobbies();
+});
+
+lobbyLeaveBtn.addEventListener('click', () => {
+  netClient.leaveLobby();
+});
+
+readyBtn.addEventListener('click', () => {
+  const me = latestPlayers.find((p) => p.id === localPlayerId);
+  if (me) {
+    lobbyError.hidden = true;
+    netClient.sendReady(!me.ready);
   }
 });
+
+startGameBtn.addEventListener('click', () => {
+  lobbyError.hidden = true;
+  netClient.sendStartMatch();
+});
+
+settingDamageChk.addEventListener('change', () => {
+  netClient.sendUpdateSettings({ damageEnabled: settingDamageChk.checked });
+});
+
+settingLivesSel.addEventListener('change', () => {
+  netClient.sendUpdateSettings({ livesMax: Number(settingLivesSel.value) });
+});
+
 restartBtn.addEventListener('click', () => {
-  if (netClient.isOpen()) {
-    netClient.sendRestartMatch();
-  }
+  netClient.sendRestartMatch();
 });
+
 lobbyBtn.addEventListener('click', () => {
-  if (netClient.isOpen()) {
-    netClient.sendNewMatch();
+  netClient.sendReturnToLobby();
+});
+
+postgamePlayAgainBtn.addEventListener('click', () => {
+  netClient.sendRestartMatch();
+});
+
+postgameLobbyBtn.addEventListener('click', () => {
+  netClient.sendReturnToLobby();
+});
+
+postgameLeaveBtn.addEventListener('click', () => {
+  netClient.leaveLobby();
+});
+
+disconnectMenuBtn.addEventListener('click', () => {
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  inRoom = false;
+  currentRoomCode = '';
+  sessionStorage.removeItem('ft_room_code');
+  disconnectOverlay.hidden = true;
+  updateActiveScreenVisibility();
+});
+
+reconnectButton.addEventListener('click', () => {
+  if (currentRoomCode) {
+    netClient.joinLobby(currentRoomCode, sessionId, myCustomization);
   }
 });
 
@@ -472,40 +1193,26 @@ document.addEventListener('visibilitychange', () => {
     clearAllInputs();
     return;
   }
-  if (hasJoinedSession && !netClient.isOpen() && (autoReconnectPending || !disconnectOverlay.hidden)) {
-    autoReconnectPending = false;
-    disconnectTitle.textContent = 'Reconnecting...';
-    disconnectReason.textContent = 'Restoring your boat zone...';
-    netClient.connectAndJoin(lastNickname, sessionId);
+  if (inRoom && currentRoomCode && !netClient.isOpen()) {
+    netClient.joinLobby(currentRoomCode, sessionId, myCustomization);
   }
 });
 
 window.addEventListener('online', () => {
-  if (hasJoinedSession && !netClient.isOpen()) {
-    netClient.connectAndJoin(lastNickname, sessionId);
+  if (inRoom && currentRoomCode && !netClient.isOpen()) {
+    netClient.joinLobby(currentRoomCode, sessionId, myCustomization);
   }
 });
 
-function startJoin(name: string): void {
-  const trimmed = name.trim().slice(0, 16) || lastNickname;
-  lastNickname = trimmed;
-  sessionStorage.setItem('ft_nickname', trimmed);
-
-  joinError.hidden = true;
-  joinButton.disabled = true;
-  joinButton.textContent = 'Connecting...';
-  netClient.connectAndJoin(trimmed, sessionId);
+// Initial lobby list fetch & reconnect if session already had a room code
+const previousRoom = sessionStorage.getItem('ft_room_code');
+if (previousRoom && !inviteRoomParam) {
+  currentRoomCode = previousRoom;
+  inRoom = true;
+  netClient.joinLobby(previousRoom, sessionId, myCustomization);
+} else {
+  netClient.requestLobbies();
 }
-
-joinForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  startJoin(nicknameInput.value);
-});
-
-reconnectButton.addEventListener('click', () => {
-  disconnectOverlay.hidden = true;
-  startJoin(lastNickname);
-});
 
 let lastFrameTime = performance.now();
 let simAccumulator = 0;
@@ -526,7 +1233,13 @@ function frame(now: number): void {
     fpsWindowStart = now;
   }
 
-  if (predictor && netClient.isOpen()) {
+  if (
+    inRoom &&
+    predictor &&
+    !predictor.isSpectating() &&
+    netClient.isOpen() &&
+    matchPhase === 'racing'
+  ) {
     simAccumulator += frameDt;
     while (simAccumulator >= FIXED_DT) {
       const input = readInputState(latestRaft.angle);
@@ -543,7 +1256,7 @@ function frame(now: number): void {
   const players: RenderablePlayer[] = [...world.remotePlayers];
   let localSectorIndex = -1;
 
-  if (predictor) {
+  if (predictor && !predictor.isSpectating()) {
     const localState = predictor.getRenderState();
     localSectorIndex = localState.sectorIndex;
     const gasRatio = Math.max(0, Math.min(1, localState.gas / PLAYER_PHYSICS.maxGas));
@@ -561,9 +1274,11 @@ function frame(now: number): void {
   }
 
   renderer.render(
-    predictor ? world.raft : latestRaft,
+    inRoom ? world.raft : latestRaft,
     players,
     currentMapId,
+    currentSkin,
+    invulnerableMs,
     checkpointIndex,
     Math.max(1, sectorCount),
     localSectorIndex,
@@ -573,5 +1288,5 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-updateHudMeta();
+updateActiveScreenVisibility();
 requestAnimationFrame(frame);

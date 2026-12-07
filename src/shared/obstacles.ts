@@ -1,4 +1,4 @@
-import { RAFT } from './constants.js';
+import { DAMAGE_SPEED_THRESHOLD, RAFT } from './constants.js';
 import type { RaftState } from './protocol.js';
 
 export type ObstacleVisualKind =
@@ -417,6 +417,12 @@ export function evaluateFallingRock(
   };
 }
 
+export interface CollisionOutcome {
+  raft: RaftState;
+  hitDamage: boolean;
+  impactPoint: { x: number; z: number } | null;
+}
+
 function resolveBoatVsCircle(
   raft: RaftState,
   cx: number,
@@ -425,13 +431,14 @@ function resolveBoatVsCircle(
   cvx: number,
   cvz: number,
   restitution = 0.45,
-  extraKnockbackSpeed = 0
-): RaftState {
+  extraKnockbackSpeed = 0,
+  forceDamage = false
+): CollisionOutcome {
   const dx = raft.x - cx;
   const dz = raft.z - cz;
   const dist = Math.hypot(dx, dz);
   const minDist = RAFT.radius + cRadius;
-  if (dist >= minDist) return raft;
+  if (dist >= minDist) return { raft, hitDamage: false, impactPoint: null };
 
   const nx = dist > 1e-4 ? dx / dist : 0;
   const nz = dist > 1e-4 ? dz / dist : 1;
@@ -446,6 +453,8 @@ function resolveBoatVsCircle(
   const rvx = vx - cvx;
   const rvz = vz - cvz;
   const vn = rvx * nx + rvz * nz;
+  const hitDamage = forceDamage || vn < -DAMAGE_SPEED_THRESHOLD;
+
   if (vn < 0) {
     const impulse = -(1 + restitution) * vn;
     vx += impulse * nx;
@@ -461,10 +470,14 @@ function resolveBoatVsCircle(
     omega += (Math.sin(cx + cz) >= 0 ? 1 : -1) * 2.2;
   }
 
-  return { ...raft, x, z, vx, vz, omega };
+  return {
+    raft: { ...raft, x, z, vx, vz, omega },
+    hitDamage,
+    impactPoint: { x: cx + nx * cRadius, z: cz + nz * cRadius }
+  };
 }
 
-function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): RaftState {
+function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): CollisionOutcome {
   const cos = Math.cos(box.angle);
   const sin = Math.sin(box.angle);
   const relX = raft.x - box.x;
@@ -481,7 +494,7 @@ function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): RaftState {
   const diffZ = localZ - clampedZ;
   const dist = Math.hypot(diffX, diffZ);
 
-  if (dist >= RAFT.radius) return raft;
+  if (dist >= RAFT.radius) return { raft, hitDamage: false, impactPoint: null };
 
   let localNx = 0;
   let localNz = 1;
@@ -523,6 +536,7 @@ function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): RaftState {
   const rvx = vx - obsSurfaceVx;
   const rvz = vz - obsSurfaceVz;
   const vn = rvx * nx + rvz * nz;
+  const hitDamage = vn < -DAMAGE_SPEED_THRESHOLD;
 
   if (vn < 0) {
     const restitution = 0.42;
@@ -535,12 +549,16 @@ function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): RaftState {
   }
 
   return {
-    ...raft,
-    x: raft.x + nx * penetration,
-    z: raft.z + nz * penetration,
-    vx,
-    vz,
-    omega
+    raft: {
+      ...raft,
+      x: raft.x + nx * penetration,
+      z: raft.z + nz * penetration,
+      vx,
+      vz,
+      omega
+    },
+    hitDamage,
+    impactPoint: { x: contactX, z: contactZ }
   };
 }
 
@@ -631,12 +649,22 @@ export function computeObstacleForces(
   };
 }
 
-export function resolveObstacleCollisions(
+export function resolveObstacleCollisionsDetailed(
   raft: RaftState,
   obstacles: readonly ObstacleDef[],
   waterY: number
-): RaftState {
+): CollisionOutcome {
   let next = raft;
+  let hitDamage = false;
+  let impactPoint: { x: number; z: number } | null = null;
+
+  const applyOutcome = (out: CollisionOutcome) => {
+    next = out.raft;
+    if (out.hitDamage) {
+      hitDamage = true;
+      impactPoint = out.impactPoint;
+    }
+  };
 
   // Airborne boats clear low surface logs/barriers above 1.7m height
   const heightAboveWater = next.y - waterY;
@@ -644,20 +672,22 @@ export function resolveObstacleCollisions(
   for (const obs of obstacles) {
     switch (obs.type) {
       case 'static_box':
-        next = resolveBoatVsBox(next, {
-          x: obs.x,
-          y: obs.y ?? 0,
-          z: obs.z,
-          width: obs.width,
-          depth: obs.depth,
-          angle: obs.angle ?? 0,
-          vx: 0,
-          vz: 0,
-          omega: 0
-        });
+        applyOutcome(
+          resolveBoatVsBox(next, {
+            x: obs.x,
+            y: obs.y ?? 0,
+            z: obs.z,
+            width: obs.width,
+            depth: obs.depth,
+            angle: obs.angle ?? 0,
+            vx: 0,
+            vz: 0,
+            omega: 0
+          })
+        );
         break;
       case 'static_circle':
-        next = resolveBoatVsCircle(next, obs.x, obs.z, obs.radius, 0, 0);
+        applyOutcome(resolveBoatVsCircle(next, obs.x, obs.z, obs.radius, 0, 0));
         break;
       case 'archway': {
         const halfOpen = obs.openingWidth * 0.5;
@@ -666,80 +696,89 @@ export function resolveObstacleCollisions(
         const cos = Math.cos(angle);
         const sin = Math.sin(angle);
         for (const side of [-1, 1]) {
-          next = resolveBoatVsBox(next, {
-            x: obs.x + side * offset * cos,
-            y: obs.y ?? 0,
-            z: obs.z - side * offset * sin,
-            width: obs.pillarWidth,
-            depth: obs.depth,
-            angle,
-            vx: 0,
-            vz: 0,
-            omega: 0
-          });
+          applyOutcome(
+            resolveBoatVsBox(next, {
+              x: obs.x + side * offset * cos,
+              y: obs.y ?? 0,
+              z: obs.z - side * offset * sin,
+              width: obs.pillarWidth,
+              depth: obs.depth,
+              angle,
+              vx: 0,
+              vz: 0,
+              omega: 0
+            })
+          );
         }
         break;
       }
       case 'rotating_bar':
         if (heightAboveWater < 1.35) {
-          next = resolveBoatVsBox(next, evaluateRotatingBar(obs, next.time));
+          applyOutcome(resolveBoatVsBox(next, evaluateRotatingBar(obs, next.time)));
         }
         break;
       case 'moving_box':
         if (heightAboveWater < 1.55) {
-          next = resolveBoatVsBox(next, evaluateMovingBox(obs, next.time));
+          applyOutcome(resolveBoatVsBox(next, evaluateMovingBox(obs, next.time)));
         }
         break;
       case 'swinging_pendulum': {
         const ball = evaluateSwingingPendulum(obs, next.time);
-        next = resolveBoatVsCircle(next, ball.x, ball.z, ball.radius, ball.vx, ball.vz, 0.7);
+        applyOutcome(
+          resolveBoatVsCircle(next, ball.x, ball.z, ball.radius, ball.vx, ball.vz, 0.7)
+        );
         break;
       }
       case 'drifting_circle': {
         if (heightAboveWater < 1.2) {
           const item = evaluateDriftingCircle(obs, next.time);
-          next = resolveBoatVsCircle(next, item.x, item.z, item.radius, item.vx, item.vz);
+          applyOutcome(resolveBoatVsCircle(next, item.x, item.z, item.radius, item.vx, item.vz));
         }
         break;
       }
       case 'timed_gate': {
         const gate = evaluateTimedGate(obs, next.time);
-        next = resolveBoatVsBox(next, gate.leftBox);
-        next = resolveBoatVsBox(next, gate.rightBox);
+        applyOutcome(resolveBoatVsBox(next, gate.leftBox));
+        applyOutcome(resolveBoatVsBox(next, gate.rightBox));
         break;
       }
       case 'bouncing_bumper': {
         const bumper = evaluateBouncingBumper(obs, next.time);
-        next = resolveBoatVsCircle(
-          next,
-          bumper.x,
-          bumper.z,
-          bumper.radius,
-          bumper.vx,
-          bumper.vz,
-          1.35,
-          obs.bounceSpeed
+        applyOutcome(
+          resolveBoatVsCircle(
+            next,
+            bumper.x,
+            bumper.z,
+            bumper.radius,
+            bumper.vx,
+            bumper.vz,
+            1.35,
+            obs.bounceSpeed
+          )
         );
         break;
       }
       case 'mine': {
         const mine = evaluateMine(obs, next.time);
-        next = resolveBoatVsCircle(
-          next,
-          mine.x,
-          mine.z,
-          mine.radius,
-          mine.vx,
-          mine.vz,
-          0.9,
-          obs.knockbackSpeed
+        applyOutcome(
+          resolveBoatVsCircle(
+            next,
+            mine.x,
+            mine.z,
+            mine.radius,
+            mine.vx,
+            mine.vz,
+            0.9,
+            obs.knockbackSpeed,
+            true
+          )
         );
         break;
       }
       case 'falling_rock': {
         const rock = evaluateFallingRock(obs, next.time);
         if (rock.isDangerous) {
-          next = resolveBoatVsCircle(next, rock.x, rock.z, rock.radius, 0, 0, 0.85, 8.5);
+          applyOutcome(resolveBoatVsCircle(next, rock.x, rock.z, rock.radius, 0, 0, 0.85, 8.5, true));
         }
         break;
       }
@@ -750,5 +789,13 @@ export function resolveObstacleCollisions(
     }
   }
 
-  return next;
+  return { raft: next, hitDamage, impactPoint };
+}
+
+export function resolveObstacleCollisions(
+  raft: RaftState,
+  obstacles: readonly ObstacleDef[],
+  waterY: number
+): RaftState {
+  return resolveObstacleCollisionsDetailed(raft, obstacles, waterY).raft;
 }

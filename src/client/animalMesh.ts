@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RAFT } from '../shared/constants.js';
+import { AccessoryId, RAFT } from '../shared/constants.js';
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -40,13 +40,10 @@ const RIPPLE_MAT = new THREE.MeshBasicMaterial({
   side: THREE.DoubleSide
 });
 
-/**
- * Builds a cartoon animal swimmer gripping the outside of the ring (+X = ring grip,
- * -X = body & feet extending outward into the water).
- */
 export function createAnimalRig(
   species: string,
   colorHex: string,
+  accessory: AccessoryId,
   name: string,
   isLocal: boolean
 ): AnimalRig {
@@ -65,14 +62,14 @@ export function createAnimalRig(
     flatShading: true
   });
 
-  // Gripping hands reaching inward (+X) onto the outer rim of the buoy ring
+  // Gripping hands reaching inward (+X) onto outer rim of buoy
   for (const side of [-1, 1]) {
     const hand = new THREE.Mesh(SHARED_GEO.hand, bellyMat);
     hand.position.set(0.18, 0.28, side * 0.22);
     bodyPivot.add(hand);
   }
 
-  // Head peeking above the water near the ring edge, looking inward (+X)
+  // Head peeking above water near rim
   const head = new THREE.Mesh(SHARED_GEO.head, mainMat);
   head.position.set(-0.22, 0.34, 0);
   bodyPivot.add(head);
@@ -119,18 +116,45 @@ export function createAnimalRig(
     }
   }
 
-  // Horizontal swimming torso extending outward (-X) into the water
+  // Optional 3D Cartoon Accessory
+  if (accessory === 'sunglasses') {
+    const shadesMat = new THREE.MeshBasicMaterial({ color: '#0f172a' });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.34), shadesMat);
+    bar.position.set(0.06, 0.4, 0);
+    bodyPivot.add(bar);
+  } else if (accessory === 'snorkel') {
+    const tubeMat = new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true });
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.45, 6), tubeMat);
+    pipe.position.set(-0.1, 0.55, 0.26);
+    bodyPivot.add(pipe);
+  } else if (accessory === 'bandana') {
+    const bandMat = new THREE.MeshLambertMaterial({ color: '#ef4444', flatShading: true });
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.1, 10), bandMat);
+    band.position.set(-0.22, 0.46, 0);
+    bodyPivot.add(band);
+  } else if (accessory === 'propeller') {
+    const capMat = new THREE.MeshLambertMaterial({ color: '#3b82f6', flatShading: true });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.22, 9, 6), capMat);
+    dome.scale.set(1, 0.6, 1);
+    dome.position.set(-0.22, 0.57, 0);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.03, 0.07),
+      new THREE.MeshBasicMaterial({ color: '#facc15' })
+    );
+    blade.position.set(-0.22, 0.72, 0);
+    bodyPivot.add(dome, blade);
+  }
+
+  // Horizontal swimming torso extending outward (-X) into water
   const body = new THREE.Mesh(SHARED_GEO.body, mainMat);
   body.rotation.z = Math.PI / 2 - 0.18;
   body.position.set(-0.68, 0.02, 0);
   bodyPivot.add(body);
 
-  // Cute tail above back
   const tail = new THREE.Mesh(SHARED_GEO.tail, bellyMat);
   tail.position.set(-1.02, 0.12, 0);
   bodyPivot.add(tail);
 
-  // Feet extending away from the ring (-X) for swimming flutter kick
   const footMat = species === 'duck' ? accentMat : bellyMat;
   const leftFoot = new THREE.Mesh(SHARED_GEO.foot, footMat);
   leftFoot.scale.set(1.4, 0.65, 0.9);
@@ -142,12 +166,10 @@ export function createAnimalRig(
   rightFoot.position.set(-1.26, -0.05, 0.15);
   bodyPivot.add(rightFoot);
 
-  // Water ripple ring around the swimmer
   const rippleMesh = new THREE.Mesh(SHARED_GEO.ripple, RIPPLE_MAT);
   rippleMesh.position.set(-0.78, -0.12, 0);
   bodyPivot.add(rippleMesh);
 
-  // Crisp billboarded name + gas bar sprite
   const labelCanvas = document.createElement('canvas');
   labelCanvas.width = 256;
   labelCanvas.height = 80;
@@ -243,7 +265,6 @@ export function animateAnimalRig(
 ): void {
   rig.bodyPivot.visible = connected || Math.floor(timeSec * 4) % 2 === 0;
 
-  // Flutter kick in the water (faster when moving along perimeter or fart-boosting)
   const kickSpeed = isFarting ? 22 : moveSpeedNorm > 0.08 ? 14 : 5.5;
   const kickAmp = isFarting ? 0.14 : moveSpeedNorm > 0.08 ? 0.11 : 0.045;
   const kick = Math.sin(timeSec * kickSpeed) * kickAmp;
@@ -251,13 +272,11 @@ export function animateAnimalRig(
   rig.leftFoot.position.y = -0.05 + kick;
   rig.rightFoot.position.y = -0.05 - kick;
 
-  // Gripping bob & body roll while hanging onto ring
   rig.bodyPivot.position.y = Math.sin(timeSec * 3.5) * 0.02;
   rig.bodyPivot.rotation.x = isFarting
     ? Math.sin(timeSec * 28) * 0.08
     : Math.sin(timeSec * 4) * 0.04;
 
-  // Ripple pulse in water around swimmer
   const rippleScale = 1 + Math.sin(timeSec * (isFarting ? 12 : 4)) * 0.14;
   rig.rippleMesh.scale.setScalar(rippleScale);
 }

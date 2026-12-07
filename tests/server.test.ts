@@ -34,7 +34,7 @@ function connectClient(port: number, sessionId: string): Promise<TestClient> {
 
     const nextMessage = (
       predicate: (m: ServerMessage) => boolean = () => true,
-      timeoutMs = 3000
+      timeoutMs = 5000
     ): Promise<ServerMessage> => {
       for (let i = 0; i < queue.length; i++) {
         if (predicate(queue[i])) {
@@ -61,167 +61,157 @@ function connectClient(port: number, sessionId: string): Promise<TestClient> {
   });
 }
 
-for (const playerCount of [2, 3, 4, 5, 6, 8]) {
-  test(`perimeter ring arcs and Cliffhanger physics sync cleanly for ${playerCount} players`, async () => {
-    const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
-    const sockets: WebSocket[] = [];
-
-    try {
-      const clients: TestClient[] = [];
-      for (let i = 0; i < playerCount; i++) {
-        const client = await connectClient(running.port, `sess_${playerCount}_${i}`);
-        sockets.push(client.ws);
-        client.ws.send(
-          JSON.stringify({ type: 'join', name: `P${i + 1}`, sessionId: client.sessionId })
-        );
-        const welcome = await client.nextMessage((m) => m.type === 'welcome');
-        assert.equal(welcome.type, 'welcome');
-        if (welcome.type === 'welcome') {
-          assert.equal(welcome.mapId, 'cliffhanger');
-        }
-        clients.push(client);
-      }
-
-      clients[0].ws.send(JSON.stringify({ type: 'start_match' }));
-      const started = await clients[playerCount - 1].nextMessage(
-        (m) => m.type === 'snapshot' && m.phase === 'racing' && m.sectorCount === playerCount
-      );
-      assert.equal(started.type, 'snapshot');
-      if (started.type === 'snapshot') {
-        assert.equal(started.players.length, playerCount);
-        const sectorIndices = new Set(started.players.map((p) => p.sectorIndex));
-        const colors = new Set(started.players.map((p) => p.color));
-        assert.equal(sectorIndices.size, playerCount);
-        assert.equal(colors.size, playerCount);
-      }
-
-      for (let seq = 1; seq <= 20; seq++) {
-        clients[0].ws.send(
-          JSON.stringify({
-            type: 'input',
-            seq,
-            moveX: 0.6,
-            moveZ: -0.8,
-            fart: true
-          })
-        );
-      }
-
-      const movedSnap = await clients[1].nextMessage(
-        (m) =>
-          m.type === 'snapshot' &&
-          m.phase === 'racing' &&
-          m.players.some((p) => p.name === 'P1' && p.lastProcessedInputSeq >= 20)
-      );
-      assert.equal(movedSnap.type, 'snapshot');
-      if (movedSnap.type === 'snapshot') {
-        const speed = Math.hypot(movedSnap.raft.vx, movedSnap.raft.vz);
-        assert.ok(speed > 0.1 || Math.abs(movedSnap.raft.omega) > 0.01);
-      }
-    } finally {
-      for (const ws of sockets) {
-        try {
-          ws.terminate();
-        } catch {
-          // Ignore cleanup
-        }
-      }
-      await running.close();
-    }
-  });
+function makeCust(name: string, idx: number) {
+  return {
+    name,
+    species: 'pig' as const,
+    color: idx % 2 === 0 ? '#FF5E7E' : '#38BDF8',
+    accessory: 'none' as const
+  };
 }
 
-test('preserves arc on temporary disconnect during race, allows late join, and recalculates on lobby', async () => {
+test('create/join lobby for 2-8 players, invalid code, full cap, customization, skins, and ready sync', async () => {
   const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
   const sockets: WebSocket[] = [];
 
   try {
-    const indexRes = await fetch(`http://127.0.0.1:${running.port}/`);
-    assert.equal(indexRes.status, 200);
-    const infoRes = await fetch(`http://127.0.0.1:${running.port}/api/join-info`);
-    assert.equal(infoRes.status, 200);
+    // 1. Invalid room code returns ROOM_NOT_FOUND
+    const badClient = await connectClient(running.port, 'bad_sess');
+    sockets.push(badClient.ws);
+    badClient.ws.send(
+      JSON.stringify({
+        type: 'join_lobby',
+        roomCode: 'NOPE',
+        sessionId: 'bad_sess',
+        customization: makeCust('Bad', 0)
+      })
+    );
+    const notFound = await badClient.nextMessage((m) => m.type === 'error');
+    assert.equal(notFound.type, 'error');
+    if (notFound.type === 'error') assert.equal(notFound.code, 'ROOM_NOT_FOUND');
 
+    // 2. Host creates lobby
     const clients: TestClient[] = [];
-    for (let i = 0; i < 4; i++) {
-      const c = await connectClient(running.port, `race_sess_${i}`);
+    const host = await connectClient(running.port, 'lobby_sess_0');
+    sockets.push(host.ws);
+    host.ws.send(
+      JSON.stringify({
+        type: 'create_lobby',
+        lobbyName: 'Sofa Crew',
+        sessionId: host.sessionId,
+        customization: makeCust('Host1', 0)
+      })
+    );
+    const hostWelcome = await host.nextMessage((m) => m.type === 'welcome');
+    assert.equal(hostWelcome.type, 'welcome');
+    if (hostWelcome.type !== 'welcome') return;
+    const roomCode = hostWelcome.roomCode;
+    assert.equal(hostWelcome.playerId, hostWelcome.hostPlayerId);
+    clients.push(host);
+
+    // 3. Cannot start with < 2 players
+    host.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    host.ws.send(JSON.stringify({ type: 'start_match' }));
+    const needMore = await host.nextMessage((m) => m.type === 'error');
+    assert.equal(needMore.type, 'error');
+    if (needMore.type === 'error') assert.equal(needMore.code, 'NEED_MORE_PLAYERS');
+
+    // 4. Join up to MAX_PLAYERS (8)
+    for (let i = 1; i < MAX_PLAYERS; i++) {
+      const c = await connectClient(running.port, `lobby_sess_${i}`);
       sockets.push(c.ws);
-      c.ws.send(JSON.stringify({ type: 'join', name: `Racer${i + 1}`, sessionId: c.sessionId }));
-      await c.nextMessage((m) => m.type === 'welcome');
+      c.ws.send(
+        JSON.stringify({
+          type: 'join_lobby',
+          roomCode,
+          sessionId: c.sessionId,
+          customization: makeCust(`Mate${i + 1}`, i)
+        })
+      );
+      const w = await c.nextMessage((m) => m.type === 'welcome');
+      assert.equal(w.type, 'welcome');
       clients.push(c);
     }
 
-    clients[0].ws.send(JSON.stringify({ type: 'start_match' }));
-    const raceSnap = await clients[0].nextMessage(
-      (m) => m.type === 'snapshot' && m.phase === 'racing'
+    // 5. 9th player rejected with ROOM_FULL
+    const overflow = await connectClient(running.port, 'overflow_sess');
+    sockets.push(overflow.ws);
+    overflow.ws.send(
+      JSON.stringify({
+        type: 'join_lobby',
+        roomCode,
+        sessionId: 'overflow_sess',
+        customization: makeCust('Extra9', 8)
+      })
     );
-    assert.equal(raceSnap.type, 'snapshot');
-    const racer3Original =
-      raceSnap.type === 'snapshot' ? raceSnap.players.find((p) => p.name === 'Racer3')! : null;
-    assert.ok(racer3Original);
+    const fullErr = await overflow.nextMessage((m) => m.type === 'error');
+    assert.equal(fullErr.type, 'error');
+    if (fullErr.type === 'error') assert.equal(fullErr.code, 'ROOM_FULL');
 
-    // Late joiner can board mid-race without blocking
-    const lateJoiner = await connectClient(running.port, 'late_sess');
-    sockets.push(lateJoiner.ws);
-    lateJoiner.ws.send(
-      JSON.stringify({ type: 'join', name: 'LateMate', sessionId: lateJoiner.sessionId })
+    // 6. Unauthorized non-host commands rejected
+    clients[1].ws.send(JSON.stringify({ type: 'select_skin', buoySkin: 'donut' }));
+    const notHostErr = await clients[1].nextMessage((m) => m.type === 'error');
+    assert.equal(notHostErr.type, 'error');
+    if (notHostErr.type === 'error') assert.equal(notHostErr.code, 'NOT_HOST');
+
+    // 7. Host selects buoy skin & Player 2 customizes appearance -> synced to all
+    host.ws.send(JSON.stringify({ type: 'select_skin', buoySkin: 'flamingo' }));
+    clients[1].ws.send(
+      JSON.stringify({
+        type: 'customize',
+        customization: { species: 'frog', color: '#84CC16', accessory: 'snorkel' }
+      })
     );
-    const lateWelcome = await lateJoiner.nextMessage((m) => m.type === 'welcome');
-    assert.equal(lateWelcome.type, 'welcome');
-    if (lateWelcome.type === 'welcome') {
-      assert.equal(lateWelcome.sectorCount, 5);
-      assert.equal(lateWelcome.player.sectorIndex, 4);
-    }
-
-    // Racer3 temporarily disconnects mid-race: slot preserved
-    clients[2].ws.close();
-    const awaySnap = await clients[0].nextMessage(
+    const synced = await clients[7].nextMessage(
       (m) =>
         m.type === 'snapshot' &&
-        m.players.some((p) => p.name === 'Racer3' && p.connected === false)
+        m.buoySkin === 'flamingo' &&
+        m.players.some(
+          (p) => p.name === 'Mate2' && p.species === 'frog' && p.accessory === 'snorkel'
+        )
     );
-    assert.equal(awaySnap.type, 'snapshot');
-    if (awaySnap.type === 'snapshot') {
-      assert.equal(awaySnap.sectorCount, 5);
-    }
+    assert.equal(synced.type, 'snapshot');
 
-    // Racer3 reconnects with same sessionId -> reclaims exact sectorIndex & color
-    const rejoined = await connectClient(running.port, 'race_sess_2');
-    sockets.push(rejoined.ws);
-    rejoined.ws.send(
-      JSON.stringify({ type: 'join', name: 'Racer3', sessionId: 'race_sess_2' })
+    // 8. Cannot start until all connected players are ready
+    host.ws.send(JSON.stringify({ type: 'start_match' }));
+    const notReadyErr = await host.nextMessage((m) => m.type === 'error');
+    assert.equal(notReadyErr.type, 'error');
+    if (notReadyErr.type === 'error') assert.equal(notReadyErr.code, 'NOT_READY');
+
+    // 9. Ready everyone, verify settings change resets ready states
+    for (const c of clients) {
+      c.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    }
+    await host.nextMessage(
+      (m) => m.type === 'snapshot' && m.players.every((p) => p.ready === true)
     );
-    const rejoinWelcome = await rejoined.nextMessage((m) => m.type === 'welcome');
-    assert.equal(rejoinWelcome.type, 'welcome');
-    if (rejoinWelcome.type === 'welcome') {
-      assert.equal(rejoinWelcome.player.sectorIndex, racer3Original.sectorIndex);
-      assert.equal(rejoinWelcome.player.color, racer3Original.color);
-      assert.equal(rejoinWelcome.sectorCount, 5);
-    }
 
-    // Disconnect Racer4 & LateMate, restart, then return to lobby -> recalculates for 3 players (120 deg)
-    clients[3].ws.close();
-    lateJoiner.ws.close();
-    await clients[0].nextMessage(
+    host.ws.send(JSON.stringify({ type: 'update_settings', settings: { livesMax: 4 } }));
+    const resetSnap = await clients[1].nextMessage(
       (m) =>
         m.type === 'snapshot' &&
-        m.players.some((p) => p.name === 'Racer4' && p.connected === false) &&
-        m.players.some((p) => p.name === 'LateMate' && p.connected === false)
+        m.settings.livesMax === 4 &&
+        m.players.every((p) => p.ready === false)
     );
+    assert.equal(resetSnap.type, 'snapshot');
 
-    clients[0].ws.send(JSON.stringify({ type: 'restart_match' }));
-    const restarted = await clients[0].nextMessage(
-      (m) => m.type === 'snapshot' && m.phase === 'racing' && m.checkpointIndex === 0
+    // 10. Manual host transfer preserves lobby state, revokes previous host permissions
+    host.ws.send(JSON.stringify({ type: 'transfer_host', targetPlayerId: 2 }));
+    const hostNotice = await clients[1].nextMessage(
+      (m) => m.type === 'notification' && m.kind === 'host_changed'
     );
-    assert.equal(restarted.type, 'snapshot');
+    assert.equal(hostNotice.type, 'notification');
 
-    clients[0].ws.send(JSON.stringify({ type: 'new_match' }));
-    const recalcSnap = await clients[0].nextMessage(
-      (m) => m.type === 'snapshot' && m.phase === 'waiting' && m.sectorCount === 3
-    );
-    assert.equal(recalcSnap.type, 'snapshot');
-    if (recalcSnap.type === 'snapshot') {
-      assert.equal(recalcSnap.players.length, 3);
-    }
+    host.ws.send(JSON.stringify({ type: 'select_skin', buoySkin: 'hazard' }));
+    const oldHostErr = await host.nextMessage((m) => m.type === 'error');
+    assert.equal(oldHostErr.type, 'error');
+    if (oldHostErr.type === 'error') assert.equal(oldHostErr.code, 'NOT_HOST');
+
+    // New host kicks Player 8
+    clients[1].ws.send(JSON.stringify({ type: 'kick_player', targetPlayerId: 8 }));
+    const kickedMsg = await clients[7].nextMessage((m) => m.type === 'left_lobby');
+    assert.equal(kickedMsg.type, 'left_lobby');
+    if (kickedMsg.type === 'left_lobby') assert.equal(kickedMsg.reason, 'kicked');
   } finally {
     for (const ws of sockets) {
       try {
@@ -234,28 +224,151 @@ test('preserves arc on temporary disconnect during race, allows late join, and r
   }
 });
 
-test('enforces MAX_PLAYERS = 8 cap in lobby', async () => {
-  const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
+test('automatic host migration after grace period, previous host reconnect, simultaneous disconnects, spectator, restart & return to lobby', async () => {
+  const running = await createAppServer({
+    port: 0,
+    host: '127.0.0.1',
+    quiet: true,
+    gameOptions: { hostMigrationGraceMs: 180, minMatchPlayers: 2 }
+  });
   const sockets: WebSocket[] = [];
 
   try {
-    for (let i = 0; i < MAX_PLAYERS; i++) {
-      const c = await connectClient(running.port, `cap_${i}`);
-      sockets.push(c.ws);
-      c.ws.send(JSON.stringify({ type: 'join', name: `Bean${i + 1}`, sessionId: c.sessionId }));
+    const p1 = await connectClient(running.port, 'mig_1');
+    const p2 = await connectClient(running.port, 'mig_2');
+    const p3 = await connectClient(running.port, 'mig_3');
+    const p4 = await connectClient(running.port, 'mig_4');
+    sockets.push(p1.ws, p2.ws, p3.ws, p4.ws);
+
+    p1.ws.send(
+      JSON.stringify({
+        type: 'create_lobby',
+        lobbyName: 'Migration Test',
+        sessionId: p1.sessionId,
+        customization: makeCust('Alpha', 0)
+      })
+    );
+    const w1 = await p1.nextMessage((m) => m.type === 'welcome');
+    assert.equal(w1.type, 'welcome');
+    if (w1.type !== 'welcome') return;
+    const roomCode = w1.roomCode;
+
+    for (const [idx, c] of [p2, p3, p4].entries()) {
+      c.ws.send(
+        JSON.stringify({
+          type: 'join_lobby',
+          roomCode,
+          sessionId: c.sessionId,
+          customization: makeCust(`Player${idx + 2}`, idx + 1)
+        })
+      );
       await c.nextMessage((m) => m.type === 'welcome');
     }
-    assert.equal(running.gameServer.getPlayerCount(), MAX_PLAYERS);
 
-    const overflow = await connectClient(running.port, 'cap_overflow');
-    sockets.push(overflow.ws);
-    overflow.ws.send(
-      JSON.stringify({ type: 'join', name: 'TooMany', sessionId: overflow.sessionId })
+    for (const c of [p1, p2, p3, p4]) {
+      c.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    }
+    await p1.nextMessage(
+      (m) => m.type === 'snapshot' && m.players.every((p) => p.ready === true)
     );
-    const err = await overflow.nextMessage((m) => m.type === 'error');
-    assert.equal(err.type, 'error');
-    if (err.type === 'error') {
-      assert.equal(err.code, 'ROOM_FULL');
+
+    // Start match -> enters 3s countdown, then racing
+    p1.ws.send(JSON.stringify({ type: 'start_match' }));
+    const countdownSnap = await p2.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'countdown'
+    );
+    assert.equal(countdownSnap.type, 'snapshot');
+
+    const racingSnap = await p2.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'racing',
+      5000
+    );
+    assert.equal(racingSnap.type, 'snapshot');
+
+    // Mid-race late joiner becomes spectator (does not alter 4 locked arcs!)
+    const spec = await connectClient(running.port, 'spec_sess');
+    sockets.push(spec.ws);
+    spec.ws.send(
+      JSON.stringify({
+        type: 'join_lobby',
+        roomCode,
+        sessionId: spec.sessionId,
+        customization: makeCust('Watcher', 4)
+      })
+    );
+    const specWelcome = await spec.nextMessage((m) => m.type === 'welcome');
+    assert.equal(specWelcome.type, 'welcome');
+    if (specWelcome.type === 'welcome') {
+      assert.equal(specWelcome.player.spectating, true);
+      assert.equal(specWelcome.sectorCount, 4);
+    }
+
+    // Multiple simultaneous disconnections: Host (p1) + p4 disconnect during race!
+    p1.ws.close();
+    p4.ws.close();
+
+    // Wait past 180ms grace period -> automatic migration to longest-connected available player (p2!)
+    const migratedNotice = await p2.nextMessage(
+      (m) => m.type === 'notification' && m.kind === 'host_changed'
+    );
+    assert.equal(migratedNotice.type, 'notification');
+
+    const postMigSnap = await p2.nextMessage(
+      (m) => m.type === 'snapshot' && m.hostPlayerId === 2 && m.phase === 'racing'
+    );
+    assert.equal(postMigSnap.type, 'snapshot');
+    if (postMigSnap.type === 'snapshot') {
+      // Lives, sectorCount (4), and active race preserved without interruption
+      assert.equal(postMigSnap.lives, 3);
+      assert.equal(postMigSnap.sectorCount, 4);
+    }
+
+    // Previous host (p1) reconnects after migration -> returns as regular player (NOT host!)
+    const p1Rejoined = await connectClient(running.port, 'mig_1');
+    sockets.push(p1Rejoined.ws);
+    p1Rejoined.ws.send(
+      JSON.stringify({
+        type: 'join_lobby',
+        roomCode,
+        sessionId: 'mig_1',
+        customization: makeCust('Alpha', 0)
+      })
+    );
+    const p1Welcome = await p1Rejoined.nextMessage((m) => m.type === 'welcome');
+    assert.equal(p1Welcome.type, 'welcome');
+    if (p1Welcome.type === 'welcome') {
+      assert.equal(p1Welcome.hostPlayerId, 2);
+      assert.equal(p1Welcome.player.id, 1);
+      assert.equal(p1Welcome.player.sectorIndex, 0);
+      assert.equal(p1Welcome.player.spectating, false);
+    }
+
+    // New host (p2) leaves voluntarily during gameplay -> immediate migration to p1 or p3 (longest connected available = p3!)
+    p2.ws.send(JSON.stringify({ type: 'leave_lobby' }));
+    const volNotice = await p3.nextMessage(
+      (m) => m.type === 'notification' && m.kind === 'host_changed'
+    );
+    assert.equal(volNotice.type, 'notification');
+    const afterLeaveSnap = await p3.nextMessage(
+      (m) => m.type === 'snapshot' && m.hostPlayerId === 3
+    );
+    assert.equal(afterLeaveSnap.type, 'snapshot');
+
+    // New host (p3) restarts without reconnecting, then returns everyone to lobby
+    p3.ws.send(JSON.stringify({ type: 'restart_match' }));
+    const restarted = await p1Rejoined.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'countdown'
+    );
+    assert.equal(restarted.type, 'snapshot');
+
+    p3.ws.send(JSON.stringify({ type: 'return_to_lobby' }));
+    const backInLobby = await p1Rejoined.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'lobby'
+    );
+    assert.equal(backInLobby.type, 'snapshot');
+    if (backInLobby.type === 'snapshot') {
+      // Spectator promoted into lobby party (p3, p1Rejoined, spec = 3 connected players!)
+      assert.equal(backInLobby.sectorCount, 3);
     }
   } finally {
     for (const ws of sockets) {

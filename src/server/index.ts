@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_PORT, MAX_PLAYERS, TICK_RATE, WS_PATH } from '../shared/constants.js';
-import { GameServer } from './gameServer.js';
+import { GameServer, GameServerOptions } from './gameServer.js';
 import { getLanIPv4Addresses } from './networkUtils.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -37,6 +37,7 @@ export async function createAppServer(options?: {
   host?: string;
   clientDir?: string;
   quiet?: boolean;
+  gameOptions?: GameServerOptions;
 }): Promise<RunningServer> {
   const port = options?.port ?? Number(process.env.PORT ?? DEFAULT_PORT);
   const host = options?.host ?? '0.0.0.0';
@@ -52,11 +53,21 @@ export async function createAppServer(options?: {
       res.end(
         JSON.stringify({
           ok: true,
-          players: gameServer.getPlayerCount(),
+          players: gameServer.getTotalPlayerCount(),
+          rooms: gameServer.getRoomCount(),
           maxPlayers: MAX_PLAYERS,
           tickRate: gameServer.getTickRate()
         })
       );
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/lobbies') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(JSON.stringify({ lobbies: gameServer.getLobbiesSummary() }));
       return;
     }
 
@@ -137,7 +148,7 @@ export async function createAppServer(options?: {
     path: WS_PATH
   });
 
-  const gameServer = new GameServer(wss);
+  const gameServer = new GameServer(wss, options?.gameOptions);
   gameServer.start();
 
   await new Promise<void>((resolve, reject) => {

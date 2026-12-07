@@ -1,16 +1,20 @@
-import { PING_INTERVAL_MS, WS_PATH } from '../shared/constants.js';
-import type { MapId } from '../shared/maps.js';
+import { BuoySkinId, PING_INTERVAL_MS, WS_PATH } from '../shared/constants.js';
 import {
   ClientMessage,
+  LobbySettings,
+  LobbySummary,
+  PlayerCustomization,
   SequencedInput,
   ServerMessage,
   parseServerMessage
 } from '../shared/protocol.js';
 
 export interface NetClientCallbacks {
+  onLobbiesList: (lobbies: LobbySummary[]) => void;
   onWelcome: (msg: Extract<ServerMessage, { type: 'welcome' }>) => void;
   onSnapshot: (msg: Extract<ServerMessage, { type: 'snapshot' }>) => void;
-  onPlayerLeft: (playerId: number) => void;
+  onNotification: (msg: Extract<ServerMessage, { type: 'notification' }>) => void;
+  onLeftLobby: (msg: Extract<ServerMessage, { type: 'left_lobby' }>) => void;
   onPingUpdate: (pingMs: number) => void;
   onServerError: (code: string, message: string) => void;
   onDisconnect: (reason: string) => void;
@@ -21,12 +25,18 @@ export class NetClient {
   private pingTimer: number | null = null;
   private readonly callbacks: NetClientCallbacks;
   private intentionalClose = false;
+  private lastPingMs = 0;
 
   constructor(callbacks: NetClientCallbacks) {
     this.callbacks = callbacks;
   }
 
-  connectAndJoin(nickname: string, sessionId: string): void {
+  private ensureConnected(onOpenAction: () => void): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      onOpenAction();
+      return;
+    }
+
     this.disconnect();
     this.intentionalClose = false;
 
@@ -35,10 +45,8 @@ export class NetClient {
     const ws = new WebSocket(url);
     this.ws = ws;
 
-    let joined = false;
-
     ws.addEventListener('open', () => {
-      this.send({ type: 'join', name: nickname, sessionId });
+      onOpenAction();
       this.sendPing();
       this.pingTimer = window.setInterval(() => this.sendPing(), PING_INTERVAL_MS);
     });
@@ -49,26 +57,29 @@ export class NetClient {
       if (!msg) return;
 
       switch (msg.type) {
+        case 'lobbies_list':
+          this.callbacks.onLobbiesList(msg.lobbies);
+          break;
         case 'welcome':
-          joined = true;
           this.callbacks.onWelcome(msg);
           break;
         case 'snapshot':
           this.callbacks.onSnapshot(msg);
           break;
-        case 'player_left':
-          this.callbacks.onPlayerLeft(msg.playerId);
+        case 'notification':
+          this.callbacks.onNotification(msg);
+          break;
+        case 'left_lobby':
+          this.callbacks.onLeftLobby(msg);
           break;
         case 'pong': {
           const rtt = Math.max(0, Math.round(performance.now() - msg.clientTime));
+          this.lastPingMs = rtt;
           this.callbacks.onPingUpdate(rtt);
           break;
         }
         case 'error':
           this.callbacks.onServerError(msg.code, msg.message);
-          if (!joined) {
-            this.disconnect();
-          }
           break;
       }
     });
@@ -78,11 +89,8 @@ export class NetClient {
       if (this.ws === ws) {
         this.ws = null;
       }
-      if (!this.intentionalClose && joined) {
-        const reason = event.reason || 'Connection to the host was closed.';
-        this.callbacks.onDisconnect(reason);
-      } else if (!this.intentionalClose && !joined) {
-        this.callbacks.onServerError('CONNECTION_FAILED', 'Could not connect to the host server.');
+      if (!this.intentionalClose) {
+        this.callbacks.onDisconnect(event.reason || 'Lost connection to the LAN server.');
       }
     });
 
@@ -91,18 +99,60 @@ export class NetClient {
     });
   }
 
-  sendInput(input: SequencedInput): void {
-    this.send({
-      type: 'input',
-      seq: input.seq,
-      moveX: input.moveX,
-      moveZ: input.moveZ,
-      fart: input.fart
-    });
+  requestLobbies(): void {
+    this.ensureConnected(() => this.send({ type: 'list_lobbies' }));
   }
 
-  sendSelectMap(mapId: MapId): void {
-    this.send({ type: 'select_map', mapId });
+  createLobby(
+    lobbyName: string | undefined,
+    sessionId: string,
+    customization: PlayerCustomization
+  ): void {
+    this.ensureConnected(() =>
+      this.send({ type: 'create_lobby', lobbyName, sessionId, customization })
+    );
+  }
+
+  joinLobby(
+    roomCode: string,
+    sessionId: string,
+    customization: PlayerCustomization
+  ): void {
+    this.ensureConnected(() =>
+      this.send({ type: 'join_lobby', roomCode, sessionId, customization })
+    );
+  }
+
+  leaveLobby(): void {
+    this.send({ type: 'leave_lobby' });
+  }
+
+  sendCustomize(customization: Partial<PlayerCustomization>): void {
+    this.send({ type: 'customize', customization });
+  }
+
+  sendReady(ready: boolean): void {
+    this.send({ type: 'set_ready', ready });
+  }
+
+  sendSelectSkin(buoySkin: BuoySkinId): void {
+    this.send({ type: 'select_skin', buoySkin });
+  }
+
+  sendUpdateLobbyName(name: string): void {
+    this.send({ type: 'update_lobby_name', name });
+  }
+
+  sendUpdateSettings(settings: Partial<LobbySettings>): void {
+    this.send({ type: 'update_settings', settings });
+  }
+
+  sendTransferHost(targetPlayerId: number): void {
+    this.send({ type: 'transfer_host', targetPlayerId });
+  }
+
+  sendKickPlayer(targetPlayerId: number): void {
+    this.send({ type: 'kick_player', targetPlayerId });
   }
 
   sendStartMatch(): void {
@@ -113,8 +163,18 @@ export class NetClient {
     this.send({ type: 'restart_match' });
   }
 
-  sendNewMatch(): void {
-    this.send({ type: 'new_match' });
+  sendReturnToLobby(): void {
+    this.send({ type: 'return_to_lobby' });
+  }
+
+  sendInput(input: SequencedInput): void {
+    this.send({
+      type: 'input',
+      seq: input.seq,
+      moveX: input.moveX,
+      moveZ: input.moveZ,
+      fart: input.fart
+    });
   }
 
   disconnect(): void {
@@ -135,7 +195,11 @@ export class NetClient {
   }
 
   private sendPing(): void {
-    this.send({ type: 'ping', clientTime: performance.now() });
+    this.send({
+      type: 'ping',
+      clientTime: performance.now(),
+      measuredPingMs: this.lastPingMs
+    });
   }
 
   private clearPingTimer(): void {

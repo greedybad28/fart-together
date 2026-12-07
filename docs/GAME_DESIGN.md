@@ -2,21 +2,20 @@
 
 ## Vision
 
-*Fart Together* is a humorous, lightweight Mini Militia-inspired 3D multiplayer party game built for 2–8 friends on local Wi-Fi, where everyone hangs onto the outside of a single hollow floating ring and propels it down a massive canyon river adventure using fart-powered swimming.
+*Fart Together* is a mobile-first, Mini Militia-inspired 3D cartoon party game for 2–8 friends over local Wi-Fi, built around a hollow circular floating ring, restricted perimeter movement, shared three-life survival, and the 22-section **Cliffhanger** canyon adventure.
 
-## Core Mechanics
+## Lobby & Party Flow
 
-### Hollow Floating Ring & Restricted Perimeter Movement
-- **Open-Center Buoy (`BUOY_RING_RADIUS = 2.05 m`, `COMBINED_BUOY_RADIUS = 3.35 m`)**: Players never sit inside the ring; they grip its outer edge with their hands while their bodies and feet extend outward into the surrounding water.
-- **Equal Angular Arcs (`360° / N`)**: The ring's outer circumference is divided into equal colored arcs for `2, 3, 4, 5, 6, 8` players (`180°, 120°, 90°, 72°, 60°, 45°`).
-- **Strict Perimeter Restriction**: Players can only slide and angle their swimming kick along their assigned outer arc—never entering the open center or crossing into another player's arc.
-- **Cooperative Ring Physics**: Farting blasts bubbles outward behind each swimmer's feet, pushing the ring inward/forward at their perimeter offset ($\vec{\tau} = \vec{r} \times \vec{F}$), naturally producing linear thrust, torque, steering, momentum, and opposing force cancellation.
+### Main Menu & Room Lobbies
+- **Main Menu**: Nickname input, character/color/accessory customization, **Create Lobby**, **Join Lobby** (by 4-character room code, `?room=CODE` invite link, QR code, or live **Active LAN Lobbies** list), **How to Play**, and **Settings**.
+- **Party Lobby**: Displays lobby name, room code, player count (`2–8`), player roster with large readable names, avatars, arc colors, ready status, host crown (`👑`), live ping, **Cliffhanger** preview, shared **Buoy Skin** selector (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Toxic Tube`, `Captain Ring`), **Invite Friends** QR modal, **Leave**, **Ready**, and host **Start Game**.
+- **Ready & Countdown**: Requires `>= 2` connected players and all connected players ready. Launches a synchronized **3-second countdown**, locking player count and `360° / N` perimeter arcs. Late joiners during an active race watch as spectators until returning to the lobby.
 
-### 12s Sustained Fart & 6s Regeneration
-- Continuous fart propulsion lasts **~12.0 seconds** (`maxGas = 100`, `fartCostPerSecond = 100 / 12`) with **~6.0 seconds** full regeneration (`gasRegenIdle = 100 / 6`) and no punishing cooldowns.
+### Dynamic Host Transfer & Migration
+- **Manual Transfer**: Party host can open the `⋮` action menu beside any player, confirm **Make Host**, and transfer the crown immediately without reconnecting or reloading.
+- **Automatic Migration**: If the party host disconnects unexpectedly, a **5-second reconnection grace period** applies before host privileges automatically transfer to the longest-connected player, preserving all lives, checkpoints, timers, and positions. Reconnecting past grace restores the previous host as a regular player.
+- **Party Host vs Server Host**: Party host permissions live purely in software; the Node.js LAN server always remains the authoritative simulation & physics host.
 
-## Map 01 — Cliffhanger (Sole Adventure Map)
-
-- **Difficulty**: Hard | **Target Completion**: `10–15 min` | **Length**: ~`1,160 m` | **Sections**: `22` | **Checkpoints**: `8`
-- **Canyon & Elevation**: Tall flat-shaded rocky cliffs, narrow canyon corridors (`1.3–1.8x` combined buoy diameter), normal recovery pools (`2–3x`), waterfalls (`18 m -> 13 m -> 8 m -> 4 m -> 0 m`), downhill water slide, and a dark cave passage.
-- **Obstacles**: Moving wooden barriers, sharp-bend rocks & knockback mines, rotating wooden logs, waterfall currents, rocky slalom, swinging wooden hammers, alternating moving gates, drifting barrels, cliffside hairpin turns, whirlpool chamber, moving platforms, dark cave falling rocks with surface warnings, rotating paddles, ramp jump, sideways wave currents, combined gauntlet, and canyon finish gate.
+### Shared Three-Life Survival & Post-Game
+- Crews share **3 lives** (`♥♥♥`) by default; damaging obstacle/mine/falling-rock collisions cost 1 life (with `1.6s` post-hit invulnerability) and attribute the hit to the nearest swimmer.
+- Post-game displays race outcome (`Won` / `Lost`), completion time, checkpoints reached, distance travelled, lives left, and per-player fart duration & collision stats, letting the host **Play Again**, swap buoy skins, transfer host, or **Return to Lobby** with the party intact.

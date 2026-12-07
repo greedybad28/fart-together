@@ -1,4 +1,4 @@
-import { FIXED_DT } from '../shared/constants.js';
+import { AccessoryId, AnimalSpecies, FIXED_DT } from '../shared/constants.js';
 import type {
   InputState,
   PlayerNetState,
@@ -14,7 +14,9 @@ export class LocalPredictor {
   private playerId: number;
   private name: string;
   private color: string;
-  private species: string;
+  private species: AnimalSpecies;
+  private accessory: AccessoryId;
+  private spectating: boolean;
   private sectorIndex: number;
   private sectorCount: number;
   private correctionOffsetX = 0;
@@ -25,6 +27,8 @@ export class LocalPredictor {
     this.name = initial.name;
     this.color = initial.color;
     this.species = initial.species;
+    this.accessory = initial.accessory;
+    this.spectating = initial.spectating;
     this.sectorIndex = initial.sectorIndex;
     this.sectorCount = initial.sectorCount;
     this.state = LocalPredictor.extractSimState(initial);
@@ -48,6 +52,10 @@ export class LocalPredictor {
     return this.playerId;
   }
 
+  isSpectating(): boolean {
+    return this.spectating;
+  }
+
   getSectorIndex(): number {
     return this.sectorIndex;
   }
@@ -67,19 +75,19 @@ export class LocalPredictor {
   applyLocalInput(input: InputState): SequencedInput {
     const seq = this.nextSeq++;
     const sequenced: SequencedInput = { seq, ...input };
-    this.state = stepPlayerInSector(
-      this.state,
-      input,
-      this.sectorIndex,
-      this.sectorCount,
-      FIXED_DT
-    );
-    this.pendingInputs.push(sequenced);
-
-    if (this.pendingInputs.length > 120) {
-      this.pendingInputs.shift();
+    if (!this.spectating) {
+      this.state = stepPlayerInSector(
+        this.state,
+        input,
+        this.sectorIndex,
+        this.sectorCount,
+        FIXED_DT
+      );
+      this.pendingInputs.push(sequenced);
+      if (this.pendingInputs.length > 120) {
+        this.pendingInputs.shift();
+      }
     }
-
     return sequenced;
   }
 
@@ -90,6 +98,8 @@ export class LocalPredictor {
     this.name = serverPlayer.name;
     this.color = serverPlayer.color;
     this.species = serverPlayer.species;
+    this.accessory = serverPlayer.accessory;
+    this.spectating = serverPlayer.spectating;
     this.sectorIndex = serverPlayer.sectorIndex;
     this.sectorCount = serverPlayer.sectorCount;
 
@@ -103,14 +113,18 @@ export class LocalPredictor {
     }
 
     let reconciled = LocalPredictor.extractSimState(serverPlayer);
-    for (const pending of this.pendingInputs) {
-      reconciled = stepPlayerInSector(
-        reconciled,
-        pending,
-        this.sectorIndex,
-        this.sectorCount,
-        FIXED_DT
-      );
+    if (!this.spectating) {
+      for (const pending of this.pendingInputs) {
+        reconciled = stepPlayerInSector(
+          reconciled,
+          pending,
+          this.sectorIndex,
+          this.sectorCount,
+          FIXED_DT
+        );
+      }
+    } else {
+      this.pendingInputs.length = 0;
     }
 
     const dx = prevX - reconciled.localX;
@@ -140,7 +154,9 @@ export class LocalPredictor {
     id: number;
     name: string;
     color: string;
-    species: string;
+    species: AnimalSpecies;
+    accessory: AccessoryId;
+    spectating: boolean;
     sectorIndex: number;
     sectorCount: number;
     connected: boolean;
@@ -158,6 +174,8 @@ export class LocalPredictor {
       name: this.name,
       color: this.color,
       species: this.species,
+      accessory: this.accessory,
+      spectating: this.spectating,
       sectorIndex: this.sectorIndex,
       sectorCount: this.sectorCount,
       connected: true,

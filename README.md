@@ -1,12 +1,13 @@
-# Fart Together — Cliffhanger (3D Mobile LAN Co-op)
+# Fart Together — Cliffhanger Multiplayer Party
 
-A lightweight, Mini Militia-inspired cartoon 3D multiplayer party game for 2–8 friends on local Wi-Fi.
+A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friends on the same Wi-Fi network.
 
-## Gameplay
+## Features
 
-- **Hollow Floating Ring & Perimeter Hang**: Players grip the outside of an open-center floating buoy with their bodies and feet extending into the water, restricted strictly to their `360° / N` colored arc (`2, 3, 4, 5, 6, 8` players).
-- **12s Sustained Fart Propulsion**: Hold to fart bubbles into the water for ~12 seconds (`~6s` regen), generating real linear thrust and torque ($\vec{\tau} = \vec{r} \times \vec{F}$) around the ring.
-- **Cliffhanger (22 Sections • 10–15 min)**: A massive winding canyon river adventure featuring calm warm-up pools, narrow cliff passages, moving wooden barriers, rotating logs, waterfalls, rocky slalom, swinging wooden hammers, downhill water slide, alternating gates, floating barrels, hairpin turns, whirlpool chamber, moving platforms, dark cave passage with falling rocks, rotating paddles, ramp jump, sideways currents, obstacle gauntlet, and finish gate.
+- **Main Menu & LAN Lobbies**: Create or join lobbies via 4-character room codes, `?room=CODE` links, live Active LAN Lobbies list, or offline QR codes.
+- **Player Customization & 5 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 5 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Toxic Tube`, `Captain Ring`).
+- **Dynamic Host Transfer & Migration**: Manual host transfer (`⋮` -> **Make Host**) with confirmation, plus automatic host migration after a 5-second disconnect grace window to the longest-connected player without interrupting the race.
+- **Ready Countdown, 3 Shared Lives & Post-Game Stats**: Requires `>= 2` ready players, launches with a 3-second countdown, tracks 3 shared lives with per-player collision attribution and fart-time stats, and keeps the party together across rematches.
 
 ## Quick Start
 
@@ -15,7 +16,7 @@ npm install
 npm start
 ```
 
-Open `http://localhost:3000` on the host or scan the printed terminal QR code (or click **Invite QR**) from Android Chrome / iOS Safari on the same Wi-Fi.
+Open `http://localhost:3000` on the host or scan the printed terminal QR code / in-lobby Invite QR from Android Chrome or iOS Safari on the same Wi-Fi.
 
 ## Testing
 

@@ -25,7 +25,8 @@ import {
   getSectorBounds,
   normalizeAngle,
   stepPlayerInSector,
-  stepRaftPhysics
+  stepRaftPhysics,
+  stepRaftPhysicsDetailed
 } from '../src/shared/simulation.js';
 
 const TEST_PLAYER_COUNTS = [2, 3, 4, 5, 6, 8] as const;
@@ -255,11 +256,17 @@ test('client-side prediction reconciles cleanly along perimeter arc', () => {
     name: 'Duck',
     color: '#38BDF8',
     species: 'duck',
+    accessory: 'none',
+    ready: true,
+    spectating: false,
+    pingMs: 1,
     sectorIndex: 1,
     sectorCount: 5,
     connected: true,
     ...spawn,
-    lastProcessedInputSeq: 0
+    lastProcessedInputSeq: 0,
+    collisionCount: 0,
+    totalFartMs: 0
   };
 
   const predictor = new LocalPredictor(netInitial);
@@ -290,4 +297,21 @@ test('client-side prediction reconciles cleanly along perimeter arc', () => {
   assert.ok(Math.abs(predicted.localX - serverState.localX) < 1e-4);
   assert.ok(Math.abs(predicted.localZ - serverState.localZ) < 1e-4);
   assert.ok(Math.abs(predicted.arcAngle - clampAngleToArc(predicted.arcAngle, 1, 5)) < 1e-6);
+});
+
+test('damaging mine and high-speed obstacle hits report hitDamage and impactPoint for shared 3-life tracking', () => {
+  const map = getMapById('cliffhanger');
+  const mine = map.obstacles.find((o) => o.type === 'mine')!;
+  assert.ok(mine && mine.type === 'mine');
+
+  const hitState = {
+    ...createInitialRaftState(),
+    x: mine.x,
+    y: 18,
+    z: mine.z + RAFT.radius + mine.radius - 0.5,
+    vz: -5
+  };
+  const outcome = stepRaftPhysicsDetailed(hitState, [], FIXED_DT, map);
+  assert.equal(outcome.hitDamage, true);
+  assert.ok(outcome.impactPoint !== null);
 });
