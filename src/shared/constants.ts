@@ -5,33 +5,45 @@ export const MAX_PLAYERS = 8;
 export const DEFAULT_PORT = 3000;
 export const WS_PATH = '/ws';
 
-export const BOAT_RADIUS = 3.2;
+// Hollow floating ring / buoy dimensions (configurable for balancing)
+export const BUOY_RING_RADIUS = 2.05;
+export const BUOY_TUBE_RADIUS = 0.42;
+export const BUOY_GRIP_RADIUS = BUOY_RING_RADIUS + BUOY_TUBE_RADIUS * 0.9; // ~2.43 m outer rim
+export const PLAYER_HANG_EXTENT = 0.92; // Hanging swimmer body extension into surrounding water
+
+// Combined collision radius of buoy + hanging outer players (~6.7 m total diameter)
+export const COMBINED_BUOY_RADIUS = BUOY_GRIP_RADIUS + PLAYER_HANG_EXTENT;
 
 export const RAFT = {
-  radius: BOAT_RADIUS,
+  ringRadius: BUOY_RING_RADIUS,
+  tubeRadius: BUOY_TUBE_RADIUS,
+  gripRadius: BUOY_GRIP_RADIUS,
+  // Combined footprint used for bank & obstacle collisions
+  radius: COMBINED_BUOY_RADIUS,
   thickness: 0.42,
-  playerMaxRadius: BOAT_RADIUS * 0.85,
-  playerColliderRadius: 0.22,
-  characterScale: 0.62,
+  characterScale: 0.56,
+  playerArcMarginRad: 0.14,
   mass: 12,
-  // Solid disk moment of inertia: 0.5 * M * R^2
-  inertia: 0.5 * 12 * BOAT_RADIUS * BOAT_RADIUS,
-  waterLinearDrag: 10.5,
-  waterQuadDrag: 1.35,
-  waterAngularDrag: 82,
-  waterQuadAngularDrag: 26,
+  // Thin hollow ring inertia: M * R^2
+  inertia: 12 * BUOY_RING_RADIUS * BUOY_RING_RADIUS,
+  waterLinearDrag: 10.2,
+  waterQuadDrag: 1.3,
+  waterAngularDrag: 62,
+  waterQuadAngularDrag: 20,
   gravityY: 28,
-  arenaLimit: 1200
+  arenaLimit: 1600
 } as const;
 
 export const PLAYER_PHYSICS = {
-  moveSpeed: 3.8,
-  turnSpeed: 12,
+  // Tangential swim speed along outer perimeter (rad/s = moveSpeed / gripRadius)
+  arcMoveSpeed: 2.35,
+  aimMaxOffsetRad: 0.55,
+  aimTurnSpeed: 9.0,
   maxGas: 100,
   // ~12.0s continuous fart propulsion, ~6.0s full regeneration
   fartCostPerSecond: 100 / 12,
   fartMinGasToStart: 3,
-  fartThrustForce: 155,
+  fartThrustForce: 160,
   gasRegenIdle: 100 / 6
 } as const;
 
@@ -44,8 +56,8 @@ export interface CameraConfig {
 }
 
 export const CAMERA_DEFAULTS: CameraConfig = {
-  distance: 25.0,
-  height: 18.8,
+  distance: 25.5,
+  height: 19.2,
   fov: 60,
   lookAheadFactor: 0.68,
   forwardTargetOffset: 11.5

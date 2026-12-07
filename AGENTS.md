@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Fart Together is a mobile-first, 3D browser multiplayer party game designed for friends playing over the same Wi-Fi LAN. Players share a compact circular wooden boat (`BOAT_RADIUS = 3.2 m`) divided dynamically into `360° / N` colored zones and propel it down long winding river courses using directional fart propulsion.
+Fart Together is a mobile-first, 3D browser multiplayer party game for friends on the same Wi-Fi LAN. Players hang onto the outside of a hollow circular floating ring (`BUOY_RING_RADIUS = 2.05 m`, `COMBINED_BUOY_RADIUS = 3.35 m`), move strictly along their assigned `360° / N` outer arc, and propel the ring down the 22-section **Cliffhanger** canyon river adventure.
 
 ## Commands
 
@@ -15,14 +15,13 @@ Fart Together is a mobile-first, 3D browser multiplayer party game designed for 
 ## Architectural Rules
 
 1. **Deterministic Shared Simulation (`src/shared/`)**:
-   - All gameplay-affecting movement, boat rigid-body physics, vertical ramp/waterfall airtime, sector clamping, river corridor containment (`river.ts`), obstacle motion (`obstacles.ts`), and map layouts (`maps.ts`) MUST live in `src/shared/` and stay deterministic across server (`60 Hz`) and client prediction.
+   - All perimeter arc clamping (`clampAngleToArc`), hanging thrust physics, ring rigid-body dynamics, vertical ramp/waterfall airtime, river containment (`river.ts`), obstacle motion (`obstacles.ts`), and **Cliffhanger** (`maps.ts`) MUST stay deterministic across server (`60 Hz`) and client prediction.
    - Use `.js` extensions on all relative TypeScript imports so both Vite (`Bundler`) and Node (`NodeNext`) resolve modules cleanly.
 2. **Authoritative Server (`src/server/`)**:
-   - Single HTTP + WebSocket (`/ws`) server on one port bound to `0.0.0.0`.
-   - Never rely on external cloud services, databases, auth, or internet-dependent runtime assets.
-   - Preserve `sessionId`-keyed player slots and sector assignments across temporary disconnects during `'racing'` / `'finished'`, and recalculate sectors on `'new_match'`.
+   - Single HTTP + WebSocket (`/ws`) server on one port bound to `0.0.0.0`, with zero cloud services or internet runtime assets.
+   - Preserve `sessionId`-keyed player slots and arc assignments across temporary disconnects during `'racing'` / `'finished'`, and recalculate arcs on `'new_match'`.
 3. **Mobile-First & Low-Poly Cartoon Aesthetic (`src/client/`)**:
    - Landscape-first, `viewport-fit=cover`, `env(safe-area-inset-*)`, `touch-action: none`, simultaneous multi-touch Pointer Events (`touchControls.ts`), and background-return auto-reconnect.
-   - Maintain matte flat-shaded low-poly visuals (`MeshLambertMaterial` + `flatShading: true`), `InstancedMesh` for repeated scenery/particles, no shadow maps or glossy reflections, and adaptive DPR scaling (`reportFps`).
+   - Maintain matte flat-shaded low-poly visuals (`MeshLambertMaterial` + `flatShading: true`), `InstancedMesh` for scenery/particles, no shadow maps or glossy reflections, and adaptive DPR scaling (`reportFps`).
 4. **Verification**:
    - Always run `npm run typecheck && npm test` after changes and verify live multi-session browser gameplay when touching UI, rendering, or netcode.

@@ -32,6 +32,8 @@ export class LocalPredictor {
 
   private static extractSimState(net: PlayerNetState): PlayerSimState {
     return {
+      arcAngle: net.arcAngle,
+      aimOffset: net.aimOffset,
       localX: net.localX,
       localZ: net.localZ,
       localFacing: net.localFacing,
@@ -142,6 +144,8 @@ export class LocalPredictor {
     sectorIndex: number;
     sectorCount: number;
     connected: boolean;
+    arcAngle: number;
+    aimOffset: number;
     localX: number;
     localZ: number;
     localFacing: number;
@@ -157,6 +161,8 @@ export class LocalPredictor {
       sectorIndex: this.sectorIndex,
       sectorCount: this.sectorCount,
       connected: true,
+      arcAngle: this.state.arcAngle,
+      aimOffset: this.state.aimOffset,
       localX: this.state.localX + this.correctionOffsetX,
       localZ: this.state.localZ + this.correctionOffsetZ,
       localFacing: this.state.localFacing,

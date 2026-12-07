@@ -3,9 +3,9 @@ import type { MapId } from './maps.js';
 export type MatchPhase = 'waiting' | 'racing' | 'finished';
 
 export interface InputState {
-  /** Boat-local X movement intent in [-1, 1] */
+  /** Ring-local X movement intent in [-1, 1] */
   moveX: number;
-  /** Boat-local Z movement intent in [-1, 1] */
+  /** Ring-local Z movement intent in [-1, 1] */
   moveZ: number;
   /** Hold-to-fart trigger */
   fart: boolean;
@@ -30,8 +30,14 @@ export interface RaftState {
 }
 
 export interface PlayerSimState {
+  /** Angular position along outer ring circumference (radians) */
+  arcAngle: number;
+  /** Subtle swim/aim deflection relative to inward radial direction */
+  aimOffset: number;
+  /** Derived ring-local grip coordinates (on outer circumference) */
   localX: number;
   localZ: number;
+  /** Derived thrust/inward-facing angle in ring-local XZ */
   localFacing: number;
   moveSpeedNorm: number;
   gas: number;
@@ -48,6 +54,8 @@ export interface PlayerNetState {
   sectorIndex: number;
   sectorCount: number;
   connected: boolean;
+  arcAngle: number;
+  aimOffset: number;
   localX: number;
   localZ: number;
   localFacing: number;
@@ -160,11 +168,7 @@ function clampAxis(v: number): number {
   return Math.max(-1, Math.min(1, v));
 }
 
-const VALID_MAP_IDS: ReadonlySet<string> = new Set([
-  'jungle_expedition',
-  'waterpark_mayhem',
-  'pirate_panic'
-]);
+const VALID_MAP_IDS: ReadonlySet<string> = new Set(['cliffhanger']);
 
 export function parseClientMessage(raw: string): ClientMessage | null {
   let data: unknown;

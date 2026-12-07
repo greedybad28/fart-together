@@ -10,6 +10,8 @@ export interface RenderablePlayer {
   sectorIndex: number;
   sectorCount: number;
   connected: boolean;
+  arcAngle: number;
+  aimOffset: number;
   localX: number;
   localZ: number;
   localFacing: number;
@@ -144,6 +146,8 @@ export class RemoteInterpolator {
           sectorIndex: b.sectorIndex,
           sectorCount: b.sectorCount,
           connected: b.connected,
+          arcAngle: lerpAngleShortest(a.arcAngle, b.arcAngle, t),
+          aimOffset: lerp(a.aimOffset, b.aimOffset, t),
           localX: lerp(a.localX, b.localX, t),
           localZ: lerp(a.localZ, b.localZ, t),
           localFacing: lerpAngleShortest(a.localFacing, b.localFacing, t),
@@ -157,7 +161,6 @@ export class RemoteInterpolator {
       return { raft, remotePlayers };
     }
 
-    // Bounded velocity extrapolation for raft if packet slightly delayed
     const latest = this.samples[this.samples.length - 1];
     const extrapSec = Math.min(MAX_EXTRAPOLATION_MS, renderTime - latest.serverTime) / 1000;
     const raft: RaftState = {

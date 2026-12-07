@@ -61,8 +61,8 @@ function connectClient(port: number, sessionId: string): Promise<TestClient> {
   });
 }
 
-for (const playerCount of [2, 3, 4, 6, 8]) {
-  test(`dynamic zones and raft physics sync cleanly for ${playerCount} players`, async () => {
+for (const playerCount of [2, 3, 4, 5, 6, 8]) {
+  test(`perimeter ring arcs and Cliffhanger physics sync cleanly for ${playerCount} players`, async () => {
     const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
     const sockets: WebSocket[] = [];
 
@@ -76,10 +76,12 @@ for (const playerCount of [2, 3, 4, 6, 8]) {
         );
         const welcome = await client.nextMessage((m) => m.type === 'welcome');
         assert.equal(welcome.type, 'welcome');
+        if (welcome.type === 'welcome') {
+          assert.equal(welcome.mapId, 'cliffhanger');
+        }
         clients.push(client);
       }
 
-      // Start match -> sectors lock to 360 / playerCount
       clients[0].ws.send(JSON.stringify({ type: 'start_match' }));
       const started = await clients[playerCount - 1].nextMessage(
         (m) => m.type === 'snapshot' && m.phase === 'racing' && m.sectorCount === playerCount
@@ -93,14 +95,13 @@ for (const playerCount of [2, 3, 4, 6, 8]) {
         assert.equal(colors.size, playerCount);
       }
 
-      // Drive Player 1 to fart & verify shared raft moves + rotates
       for (let seq = 1; seq <= 20; seq++) {
         clients[0].ws.send(
           JSON.stringify({
             type: 'input',
             seq,
-            moveX: 0,
-            moveZ: -1,
+            moveX: 0.6,
+            moveZ: -0.8,
             fart: true
           })
         );
@@ -114,11 +115,8 @@ for (const playerCount of [2, 3, 4, 6, 8]) {
       );
       assert.equal(movedSnap.type, 'snapshot');
       if (movedSnap.type === 'snapshot') {
-        const raftSpeed = Math.hypot(movedSnap.raft.vx, movedSnap.raft.vz);
-        assert.ok(
-          raftSpeed > 0.1 || Math.abs(movedSnap.raft.omega) > 0.01,
-          `Expected raft motion for ${playerCount} players`
-        );
+        const speed = Math.hypot(movedSnap.raft.vx, movedSnap.raft.vz);
+        assert.ok(speed > 0.1 || Math.abs(movedSnap.raft.omega) > 0.01);
       }
     } finally {
       for (const ws of sockets) {
@@ -133,12 +131,11 @@ for (const playerCount of [2, 3, 4, 6, 8]) {
   });
 }
 
-test('preserves sector on temporary disconnect during race and recalculates on new match', async () => {
+test('preserves arc on temporary disconnect during race, allows late join, and recalculates on lobby', async () => {
   const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
   const sockets: WebSocket[] = [];
 
   try {
-    // Verify static HTML & join-info on single port
     const indexRes = await fetch(`http://127.0.0.1:${running.port}/`);
     assert.equal(indexRes.status, 200);
     const infoRes = await fetch(`http://127.0.0.1:${running.port}/api/join-info`);
@@ -162,7 +159,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
       raceSnap.type === 'snapshot' ? raceSnap.players.find((p) => p.name === 'Racer3')! : null;
     assert.ok(racer3Original);
 
-    // Mid-race late joiner can board the boat without blocking, and existing racers keep their sectors
+    // Late joiner can board mid-race without blocking
     const lateJoiner = await connectClient(running.port, 'late_sess');
     sockets.push(lateJoiner.ws);
     lateJoiner.ws.send(
@@ -175,7 +172,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
       assert.equal(lateWelcome.player.sectorIndex, 4);
     }
 
-    // Racer3 temporarily disconnects mid-race: sectorCount stays 5, slot preserved
+    // Racer3 temporarily disconnects mid-race: slot preserved
     clients[2].ws.close();
     const awaySnap = await clients[0].nextMessage(
       (m) =>
@@ -187,7 +184,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
       assert.equal(awaySnap.sectorCount, 5);
     }
 
-    // Racer3 reconnects with same sessionId -> reclaims exact sectorIndex and color
+    // Racer3 reconnects with same sessionId -> reclaims exact sectorIndex & color
     const rejoined = await connectClient(running.port, 'race_sess_2');
     sockets.push(rejoined.ws);
     rejoined.ws.send(
@@ -201,7 +198,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
       assert.equal(rejoinWelcome.sectorCount, 5);
     }
 
-    // Disconnect Racer4 and LateMate permanently, then New Match -> recalculates sectors for 3 players (120 deg each)
+    // Disconnect Racer4 & LateMate, restart, then return to lobby -> recalculates for 3 players (120 deg)
     clients[3].ws.close();
     lateJoiner.ws.close();
     await clients[0].nextMessage(
@@ -211,14 +208,12 @@ test('preserves sector on temporary disconnect during race and recalculates on n
         m.players.some((p) => p.name === 'LateMate' && p.connected === false)
     );
 
-    // Restart current map preserves locked race state & resets raft
     clients[0].ws.send(JSON.stringify({ type: 'restart_match' }));
     const restarted = await clients[0].nextMessage(
       (m) => m.type === 'snapshot' && m.phase === 'racing' && m.checkpointIndex === 0
     );
     assert.equal(restarted.type, 'snapshot');
 
-    // New Match returns to lobby and recalculates sectors for 3 players
     clients[0].ws.send(JSON.stringify({ type: 'new_match' }));
     const recalcSnap = await clients[0].nextMessage(
       (m) => m.type === 'snapshot' && m.phase === 'waiting' && m.sectorCount === 3
@@ -227,14 +222,6 @@ test('preserves sector on temporary disconnect during race and recalculates on n
     if (recalcSnap.type === 'snapshot') {
       assert.equal(recalcSnap.players.length, 3);
     }
-
-    // Host can select map in lobby; non-host cannot
-    clients[1].ws.send(JSON.stringify({ type: 'select_map', mapId: 'waterpark_mayhem' }));
-    clients[0].ws.send(JSON.stringify({ type: 'select_map', mapId: 'pirate_panic' }));
-    const mapChanged = await clients[1].nextMessage(
-      (m) => m.type === 'snapshot' && m.mapId === 'pirate_panic'
-    );
-    assert.equal(mapChanged.type, 'snapshot');
   } finally {
     for (const ws of sockets) {
       try {

@@ -147,14 +147,36 @@ function buildCorridorMeshes(
       aR.x, hBankA, aR.z, bR.x, hWaterB, bR.z, bR.x, hBankB, bR.z
     );
 
-    // Outer stepped cliff walls
-    const cliffH = 5.5;
+    // Tall stepped canyon cliff ridges flanking the winding river
+    const cliffH = a.isCave || b.isCave ? 13.0 : 15.5;
     cliffPos.push(
       aLo.x, hBankA, aLo.z, bLo.x, hBankB, bLo.z, bLo.x, hBankB + cliffH, bLo.z,
       aLo.x, hBankA, aLo.z, bLo.x, hBankB + cliffH, bLo.z, aLo.x, hBankA + cliffH, aLo.z,
       aRo.x, hBankA + cliffH, aRo.z, bRo.x, hBankB + cliffH, bRo.z, bRo.x, hBankB, bRo.z,
       aRo.x, hBankA + cliffH, aRo.z, bRo.x, hBankB, bRo.z, aRo.x, hBankA, aRo.z
     );
+
+    // Dark cave ceiling overhang across cave segments (Section 15)
+    if (a.isCave || b.isCave) {
+      const ceilA = a.y + 9.2;
+      const ceilB = b.y + 9.2;
+      cliffPos.push(
+        aL.x, ceilA, aL.z, bL.x, ceilB, bL.z, bR.x, ceilB, bR.z,
+        aL.x, ceilA, aL.z, bR.x, ceilB, bR.z, aR.x, ceilA, aR.z
+      );
+    }
+
+    // White cascade foam down waterfall drops
+    if (a.isWaterfall || b.isWaterfall) {
+      foamPos.push(
+        aL.x * 0.85 + aR.x * 0.15, a.y - 0.05, aL.z * 0.85 + aR.z * 0.15,
+        aR.x * 0.85 + aL.x * 0.15, a.y - 0.05, aR.z * 0.85 + aL.z * 0.15,
+        bR.x * 0.85 + bL.x * 0.15, b.y - 0.05, bR.z * 0.85 + bL.z * 0.15,
+        aL.x * 0.85 + aR.x * 0.15, a.y - 0.05, aL.z * 0.85 + aR.z * 0.15,
+        bR.x * 0.85 + bL.x * 0.15, b.y - 0.05, bR.z * 0.85 + bL.z * 0.15,
+        bL.x * 0.85 + bR.x * 0.15, b.y - 0.05, bL.z * 0.85 + bR.z * 0.15
+      );
+    }
   }
 
   const addRibbon = (verts: number[], mat: THREE.Material) => {
@@ -317,30 +339,12 @@ function buildInstancedScenery(
   const maxItems = (map.waypoints.length - 1) * samplesPerSegment * 2;
 
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.35, 0.55, 3.8, 6));
-  const crownGeo = trackGeo(
-    map.theme.sceneryKind === 'waterpark'
-      ? new THREE.ConeGeometry(2.3, 1.4, 7)
-      : new THREE.DodecahedronGeometry(2.0, 0)
-  );
-  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1.7, 0));
+  const crownGeo = trackGeo(new THREE.ConeGeometry(2.1, 4.2, 7));
+  const rockGeo = trackGeo(new THREE.DodecahedronGeometry(1.9, 0));
 
-  const trunkMat = new THREE.MeshLambertMaterial({
-    color: map.theme.sceneryKind === 'waterpark' ? '#f8fafc' : '#78350f',
-    flatShading: true
-  });
-  const crownMat = new THREE.MeshLambertMaterial({
-    color:
-      map.theme.sceneryKind === 'waterpark'
-        ? '#f43f5e'
-        : map.theme.sceneryKind === 'pirate'
-        ? '#65a30d'
-        : '#16a34a',
-    flatShading: true
-  });
-  const boulderMat = new THREE.MeshLambertMaterial({
-    color: map.theme.sceneryKind === 'waterpark' ? '#38bdf8' : '#78716c',
-    flatShading: true
-  });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: '#78350f', flatShading: true });
+  const crownMat = new THREE.MeshLambertMaterial({ color: '#16a34a', flatShading: true });
+  const boulderMat = new THREE.MeshLambertMaterial({ color: '#78716c', flatShading: true });
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, maxItems);
   const crowns = new THREE.InstancedMesh(crownGeo, crownMat, maxItems);
@@ -376,11 +380,7 @@ function buildInstancedScenery(
         dummy.updateMatrix();
         trunks.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(
-          px,
-          cy + (map.theme.sceneryKind === 'waterpark' ? 4.4 : 4.9) * sc,
-          pz
-        );
+        dummy.position.set(px, cy + 4.9 * sc, pz);
         dummy.updateMatrix();
         crowns.setMatrixAt(idx, dummy.matrix);
 
@@ -561,15 +561,25 @@ function buildObstacleVisual(
     ropeMesh.position.set(obs.pivotX, baseY + 4.8, obs.pivotZ);
     rig.add(ropeMesh);
 
-    const mat = obs.kind === 'inflatable' ? MATS.inflatable : MATS.barrel;
+    const mat =
+      obs.kind === 'inflatable'
+        ? MATS.inflatable
+        : obs.kind === 'hammer'
+        ? MATS.log
+        : MATS.barrel;
     const payload = new THREE.Mesh(
       trackGeo(
         obs.kind === 'inflatable'
           ? new THREE.SphereGeometry(obs.radius, 10, 8)
+          : obs.kind === 'hammer'
+          ? new THREE.CylinderGeometry(obs.radius * 0.72, obs.radius * 0.72, 3.4, 10)
           : new THREE.CylinderGeometry(obs.radius * 0.85, obs.radius * 0.85, 2.3, 10)
       ),
       mat
     );
+    if (obs.kind === 'hammer') {
+      payload.rotation.z = Math.PI / 2;
+    }
     payload.position.set(obs.pivotX, baseY + 0.85, obs.pivotZ);
     rig.add(payload);
     group.add(rig);

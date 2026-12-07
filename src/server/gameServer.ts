@@ -21,7 +21,7 @@ import {
   sanitizeSessionId
 } from '../shared/protocol.js';
 import {
-  clampPositionToSector,
+  clampPlayerToSectorArc,
   createInitialRaftState,
   createPlayerSpawnInSector,
   stepPlayerInSector,
@@ -289,17 +289,7 @@ export class GameServer {
         player.inputQueue = [];
         player.lastInput = EMPTY_INPUT;
       } else {
-        const clamped = clampPositionToSector(
-          player.state.localX,
-          player.state.localZ,
-          index,
-          this.sectorCount
-        );
-        player.state = {
-          ...player.state,
-          localX: clamped.localX,
-          localZ: clamped.localZ
-        };
+        player.state = clampPlayerToSectorArc(player.state, index, this.sectorCount);
       }
     });
   }
@@ -528,17 +518,11 @@ export class GameServer {
       // Preserve existing racers' sectorIndex & reserved slots while adding the late joiner cleanly
       this.sectorCount = Math.max(1, this.players.size);
       for (const existingPlayer of this.players.values()) {
-        const clamped = clampPositionToSector(
-          existingPlayer.state.localX,
-          existingPlayer.state.localZ,
+        existingPlayer.state = clampPlayerToSectorArc(
+          existingPlayer.state,
           existingPlayer.sectorIndex,
           this.sectorCount
         );
-        existingPlayer.state = {
-          ...existingPlayer.state,
-          localX: clamped.localX,
-          localZ: clamped.localZ
-        };
       }
     }
 
@@ -632,6 +616,8 @@ export class GameServer {
       sectorIndex: player.sectorIndex,
       sectorCount: this.sectorCount,
       connected: player.connected,
+      arcAngle: player.state.arcAngle,
+      aimOffset: player.state.aimOffset,
       localX: player.state.localX,
       localZ: player.state.localZ,
       localFacing: player.state.localFacing,

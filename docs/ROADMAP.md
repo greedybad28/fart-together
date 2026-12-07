@@ -2,14 +2,13 @@
 
 ## Completed Milestones
 
-1. **LAN Core**: Single-port HTTP + `ws` server (`0.0.0.0:3000`), offline terminal/SVG QR joining, 60 Hz fixed-timestep simulation, client-side prediction, reconciliation, and interpolation.
-2. **Compact 3D Boat & Character Scaling**: Reduced circular wooden boat to `BOAT_RADIUS = 3.2 m` (~40% diameter reduction), proportionally scaled animal characters (`0.62x`), preserved 2–8 player dynamic zones, and rebalanced mass, inertia, drag, and thrust.
-3. **12s / 6s Gas & Wider Camera**: Balanced continuous fart duration to ~12s with ~6s regeneration, and upgraded the chase camera (`25.0 m` distance, `18.8 m` height, `60°` FOV, `11.5 m` forward target offset) to frame the boat in the lower-middle third.
-4. **Winding River Physics & Reusable Obstacles**: Added curved multi-elevation river spines, hidden shortcut corridor support, jump ramps, falling rocks with warning rings, knockback cartoon mines, bouncing bumpers, swinging obstacles, rotating logs/paddles, periodic gates, currents, and whirlpools.
-5. **Three Full-Length Adventure Maps**: Implemented **Jungle Expedition** (18 sections), **Waterpark Mayhem** (19 sections), and **Pirate Panic** (20 sections) with 6–7 checkpoints each and verified passage traversability.
+1. **LAN Multiplayer Core**: Single-port HTTP + `ws` host (`0.0.0.0:3000`), offline terminal/SVG QR joining, fixed 60 Hz simulation, client-side prediction, reconciliation, interpolation, and mobile multi-touch controls.
+2. **Hollow Floating Ring & Hanging Perimeter Swimmers**: Replaced the wooden boat with an open-center floating buoy (`ringMesh.ts`), added gripping/swimming cartoon animal animations (`animalMesh.ts`), and restricted movement strictly to each player's `360° / N` outer arc (`2, 3, 4, 5, 6, 8` players).
+3. **12s / 6s Gas & Wider Chase Camera**: Tuned ~12s continuous farting with ~6s full regen and a lower-middle elevated chase camera (`25.5 m` distance, `19.2 m` height, `60°` FOV).
+4. **Cliffhanger Canyon Adventure (22 Sections)**: Consolidated reusable obstacle systems into a single 1,160 m winding cliff/waterfall/cave river adventure sized to the combined buoy + hanging players collision footprint (`6.7 m`).
 
 ## Next Milestones
 
-1. **Mobile Web Audio**: Procedural fart, mine boom, splash, ramp boost, and checkpoint SFX unlocked on first touch.
-2. **Session Leaderboard**: Track best completion times per map across local Wi-Fi rounds.
-3. **Visual Polish**: Optional animated cartoon water shader ripples and finish podium celebration.
+1. **Mobile Web Audio**: Procedural fart bubbles, waterfall roar, hammer thud, and splash SFX unlocked on first tap.
+2. **Party Telemetry & Best Times**: Track crew completion times and checkpoint splits on Cliffhanger.
+3. **Future Maps**: Expand once Cliffhanger pacing and difficulty curves are playtested.

@@ -6,6 +6,9 @@ export interface RiverWaypoint {
   y: number;
   z: number;
   halfWidth: number;
+  isCave?: boolean;
+  isSlide?: boolean;
+  isWaterfall?: boolean;
 }
 
 export interface RiverSample {

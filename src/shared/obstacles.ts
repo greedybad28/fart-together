@@ -8,6 +8,7 @@ export type ObstacleVisualKind =
   | 'skull_cave'
   | 'log'
   | 'vine_log'
+  | 'hammer'
   | 'bamboo_gate'
   | 'pool_gate'
   | 'pirate_gate'

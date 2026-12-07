@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>Fart Together — 3D Boat LAN</title>
+    <title>Fart Together — Cliffhanger</title>
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -19,7 +19,7 @@
         <div id="hud" aria-live="polite">
           <div class="hud-item zone-pill">
             <span id="hud-color-dot" class="color-dot"></span>
-            <span id="hud-zone" class="hud-value">Zone --</span>
+            <span id="hud-zone" class="hud-value">Arc --</span>
           </div>
           <div class="hud-item gas-pill">
             <span class="hud-label">GAS</span>
@@ -46,9 +46,6 @@
         </div>
 
         <div id="top-actions">
-          <button id="maps-btn" class="pill-btn pill-btn-accent" type="button" hidden>
-            Maps
-          </button>
           <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
             Start Race
           </button>
@@ -65,8 +62,8 @@
       </header>
 
       <div id="race-bar" hidden>
-        <span id="race-map-name" class="race-title">Jungle Expedition</span>
-        <span id="race-cp" class="race-stat">CP 0/6</span>
+        <span id="race-map-name" class="race-title">Cliffhanger</span>
+        <span id="race-cp" class="race-stat">CP 0/8</span>
         <div class="race-track">
           <div id="race-progress-fill" class="race-fill"></div>
         </div>
@@ -76,11 +73,10 @@
 
       <div id="lobby-map-strip" hidden>
         <div class="lobby-strip-header">
-          <span id="lobby-selected-title" class="race-title">Jungle Expedition</span>
-          <span id="lobby-selected-diff" class="diff-badge">Easy–Medium</span>
-          <span id="lobby-host-note" class="lobby-note"></span>
+          <span id="lobby-selected-title" class="race-title">Cliffhanger</span>
+          <span id="lobby-selected-diff" class="diff-badge">Hard • 10–15 min</span>
+          <span id="lobby-host-note" class="lobby-note">22-Section Canyon River • Hang onto your ring arc!</span>
         </div>
-        <div id="lobby-map-cards" class="map-cards-row"></div>
       </div>
     </div>
 
@@ -114,12 +110,12 @@
           <button id="close-camera-btn" type="button" class="pill-btn">Close</button>
         </div>
         <label class="slider-row">
-          <span>Distance: <strong id="cam-dist-val">25.0</strong>m</span>
-          <input id="cam-dist-input" type="range" min="16" max="38" step="0.5" value="25.0" />
+          <span>Distance: <strong id="cam-dist-val">25.5</strong>m</span>
+          <input id="cam-dist-input" type="range" min="16" max="38" step="0.5" value="25.5" />
         </label>
         <label class="slider-row">
-          <span>Elevation: <strong id="cam-height-val">18.8</strong>m</span>
-          <input id="cam-height-input" type="range" min="12" max="30" step="0.5" value="18.8" />
+          <span>Elevation: <strong id="cam-height-val">19.2</strong>m</span>
+          <input id="cam-height-input" type="range" min="12" max="30" step="0.5" value="19.2" />
         </label>
         <label class="slider-row">
           <span>FOV: <strong id="cam-fov-val">60</strong>°</span>
@@ -142,7 +138,7 @@
         <div class="card-header">
           <div>
             <h1>Fart Together</h1>
-            <p class="subtitle">3D Boat Co-op on Local Wi-Fi</p>
+            <p class="subtitle">Cliffhanger • Floating Ring Co-op</p>
           </div>
           <button id="join-qr-btn" type="button" class="pill-btn pill-btn-accent">QR Code</button>
         </div>
@@ -156,7 +152,7 @@
           enterkeyhint="go"
         />
         <p id="join-error" class="error-text" hidden></p>
-        <button id="join-button" type="submit">Join Boat</button>
+        <button id="join-button" type="submit">Grab the Ring</button>
       </form>
     </div>
 

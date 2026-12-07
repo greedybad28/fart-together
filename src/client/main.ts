@@ -1,7 +1,7 @@
 import './style.css';
 import QRCode from 'qrcode';
 import { CAMERA_DEFAULTS, FIXED_DT, MAX_PLAYERS, PLAYER_PHYSICS } from '../shared/constants.js';
-import { DEFAULT_MAP_ID, GAME_MAPS, MapId, getMapById } from '../shared/maps.js';
+import { DEFAULT_MAP_ID, MapId, getMapById } from '../shared/maps.js';
 import type { InputState, MatchPhase, RaftState } from '../shared/protocol.js';
 import { createInitialRaftState, worldToRaftLocal } from '../shared/simulation.js';
 import { RemoteInterpolator, RenderablePlayer } from './interpolation.js';
@@ -19,7 +19,6 @@ const hudPing = document.getElementById('hud-ping') as HTMLElement;
 const hudPlayers = document.getElementById('hud-players') as HTMLElement;
 const hudTickRate = document.getElementById('hud-tickrate') as HTMLElement;
 
-const mapsBtn = document.getElementById('maps-btn') as HTMLButtonElement;
 const matchActionBtn = document.getElementById('match-action-btn') as HTMLButtonElement;
 const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const lobbyBtn = document.getElementById('lobby-btn') as HTMLButtonElement;
@@ -36,7 +35,6 @@ const lobbyMapStrip = document.getElementById('lobby-map-strip') as HTMLElement;
 const lobbySelectedTitle = document.getElementById('lobby-selected-title') as HTMLElement;
 const lobbySelectedDiff = document.getElementById('lobby-selected-diff') as HTMLElement;
 const lobbyHostNote = document.getElementById('lobby-host-note') as HTMLElement;
-const lobbyMapCards = document.getElementById('lobby-map-cards') as HTMLElement;
 
 const cameraOverlay = document.getElementById('camera-overlay') as HTMLElement;
 const closeCameraBtn = document.getElementById('close-camera-btn') as HTMLButtonElement;
@@ -96,7 +94,6 @@ function getOrCreateSessionId(): string {
 const sessionId = getOrCreateSessionId();
 let predictor: LocalPredictor | null = null;
 let localPlayerId: number | null = null;
-let hostPlayerId = 0;
 let latestRaft: RaftState = createInitialRaftState();
 let matchPhase: MatchPhase = 'waiting';
 let currentMapId: MapId = DEFAULT_MAP_ID;
@@ -112,7 +109,6 @@ let pingMs: number | null = null;
 let hasJoinedSession = false;
 let autoReconnectPending = false;
 let rotateDismissed = false;
-let lobbyStripExpanded = true;
 
 let lastNickname =
   sessionStorage.getItem('ft_nickname') || `Crew-${Math.floor(10 + Math.random() * 89)}`;
@@ -265,61 +261,6 @@ camFovInput.addEventListener('input', () => {
   camFovVal.textContent = String(fov);
 });
 
-let lastMapCardsKey = '';
-
-// Lobby Map Cards Builder
-function renderMapCards(): void {
-  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
-  const key = `${currentMapId}|${isHost ? 1 : 0}`;
-  if (key === lastMapCardsKey) return;
-  lastMapCardsKey = key;
-
-  lobbyMapCards.innerHTML = '';
-
-  for (const map of GAME_MAPS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `map-card${map.id === currentMapId ? ' selected' : ''}`;
-    btn.disabled = !isHost;
-    btn.dataset.mapId = map.id;
-
-    const top = document.createElement('div');
-    top.className = 'map-card-top';
-
-    const swatch = document.createElement('span');
-    swatch.className = 'map-swatch';
-    swatch.style.background = map.theme.bankColor;
-
-    const name = document.createElement('span');
-    name.className = 'map-card-name';
-    name.textContent = map.name;
-
-    top.append(swatch, name);
-
-    const diff = document.createElement('span');
-    diff.className = 'map-card-diff';
-    diff.textContent = `${map.difficulty} • ${map.targetTime}`;
-
-    const desc = document.createElement('span');
-    desc.className = 'map-card-desc';
-    desc.textContent = map.summary;
-
-    btn.append(top, diff, desc);
-    btn.addEventListener('click', () => {
-      if (isHost && netClient.isOpen()) {
-        netClient.sendSelectMap(map.id);
-      }
-    });
-
-    lobbyMapCards.appendChild(btn);
-  }
-}
-
-mapsBtn.addEventListener('click', () => {
-  lobbyStripExpanded = !lobbyStripExpanded;
-  updateHudMeta();
-});
-
 async function openQrModal(): Promise<void> {
   qrOverlay.hidden = false;
   qrSvgContainer.textContent = 'Generating...';
@@ -378,28 +319,24 @@ function updateHudMeta(): void {
   hudPing.textContent = pingMs !== null ? `${pingMs} ms` : '-- ms';
 
   const activeMap = getMapById(currentMapId);
-  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
 
   if (predictor) {
     const count = predictor.getSectorCount();
     const deg = Math.round(360 / Math.max(1, count));
     hudColorDot.style.background = predictor.getColor();
-    hudZone.textContent = `Zone ${predictor.getSectorIndex() + 1}/${count} (${deg}°)`;
+    hudZone.textContent = `Arc ${predictor.getSectorIndex() + 1}/${count} (${deg}°)`;
 
     if (matchPhase === 'waiting') {
-      mapsBtn.hidden = false;
       matchActionBtn.hidden = false;
       matchActionBtn.textContent = 'Start Race';
       restartBtn.hidden = true;
       lobbyBtn.hidden = true;
       raceBar.hidden = true;
-      lobbyMapStrip.hidden = !lobbyStripExpanded;
+      lobbyMapStrip.hidden = false;
       lobbySelectedTitle.textContent = activeMap.name;
-      lobbySelectedDiff.textContent = activeMap.difficulty;
-      lobbyHostNote.textContent = isHost ? 'You are Host — Pick a map' : 'Host selects map';
-      renderMapCards();
+      lobbySelectedDiff.textContent = `${activeMap.difficulty} • ${activeMap.targetTime}`;
+      lobbyHostNote.textContent = `${activeMap.sectionCount} Sections • Hang onto your ring arc!`;
     } else {
-      mapsBtn.hidden = true;
       matchActionBtn.hidden = true;
       restartBtn.hidden = false;
       lobbyBtn.hidden = false;
@@ -421,9 +358,8 @@ function updateHudMeta(): void {
       }
     }
   } else {
-    hudZone.textContent = 'Zone --';
+    hudZone.textContent = 'Arc --';
     hudColorDot.style.background = '#94a3b8';
-    mapsBtn.hidden = true;
     matchActionBtn.hidden = true;
     restartBtn.hidden = true;
     lobbyBtn.hidden = true;
@@ -435,7 +371,6 @@ function updateHudMeta(): void {
 const netClient = new NetClient({
   onWelcome: (msg) => {
     localPlayerId = msg.playerId;
-    hostPlayerId = msg.hostPlayerId;
     maxPlayers = msg.maxPlayers;
     serverTickRate = msg.tickRate;
     matchPhase = msg.phase;
@@ -453,13 +388,12 @@ const netClient = new NetClient({
     disconnectOverlay.hidden = true;
     joinError.hidden = true;
     joinButton.disabled = false;
-    joinButton.textContent = 'Join Boat';
+    joinButton.textContent = 'Grab the Ring';
     connectedPlayerCount = Math.max(1, connectedPlayerCount);
     updateHudMeta();
   },
   onSnapshot: (msg) => {
     connectedPlayerCount = msg.players.filter((p) => p.connected).length;
-    hostPlayerId = msg.hostPlayerId;
     serverTickRate = msg.actualTickRate;
     matchPhase = msg.phase;
     currentMapId = msg.mapId;
@@ -492,7 +426,7 @@ const netClient = new NetClient({
     joinError.textContent = message;
     joinError.hidden = false;
     joinButton.disabled = false;
-    joinButton.textContent = 'Join Boat';
+    joinButton.textContent = 'Grab the Ring';
     joinOverlay.hidden = false;
     disconnectOverlay.hidden = true;
   },

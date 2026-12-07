@@ -67,7 +67,7 @@ export function worldToRaftLocal(
 export function createInitialRaftState(): RaftState {
   return {
     x: 0,
-    y: 0,
+    y: 18,
     z: 0,
     vx: 0,
     vy: 0,
@@ -80,24 +80,6 @@ export function createInitialRaftState(): RaftState {
   };
 }
 
-export function createPlayerSpawnInSector(sectorIndex: number, sectorCount: number): PlayerSimState {
-  const bounds = getSectorBounds(sectorIndex, sectorCount);
-  const spawnRadius = RAFT.radius * 0.52;
-  const localX = Math.cos(bounds.centerAngle) * spawnRadius;
-  const localZ = Math.sin(bounds.centerAngle) * spawnRadius;
-  const localFacing = normalizeAngle(bounds.centerAngle + Math.PI);
-
-  return {
-    localX,
-    localZ,
-    localFacing,
-    moveSpeedNorm: 0,
-    gas: PLAYER_PHYSICS.maxGas,
-    isFarting: false,
-    fartLockedOut: false
-  };
-}
-
 export function normalizeAngle(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
@@ -105,59 +87,80 @@ export function normalizeAngle(angle: number): number {
   return a;
 }
 
-function lerpAngle(current: number, target: number, maxStep: number): number {
-  const diff = normalizeAngle(target - current);
-  if (Math.abs(diff) <= maxStep) return normalizeAngle(target);
-  return normalizeAngle(current + Math.sign(diff) * maxStep);
-}
-
-export function clampPositionToSector(
-  localX: number,
-  localZ: number,
+export function clampAngleToArc(
+  arcAngle: number,
   sectorIndex: number,
   sectorCount: number
-): { localX: number; localZ: number } {
-  let x = localX;
-  let z = localZ;
-
-  if (sectorCount > 1) {
-    const bounds = getSectorBounds(sectorIndex, sectorCount);
-    const margin = RAFT.playerColliderRadius;
-
-    const n0x = -Math.sin(bounds.startAngle);
-    const n0z = Math.cos(bounds.startAngle);
-    const n1x = Math.sin(bounds.endAngle);
-    const n1z = -Math.cos(bounds.endAngle);
-
-    for (let iter = 0; iter < 3; iter++) {
-      const d0 = x * n0x + z * n0z;
-      if (d0 < margin) {
-        const push = margin - d0;
-        x += n0x * push;
-        z += n0z * push;
-      }
-
-      if (sectorCount > 2) {
-        const d1 = x * n1x + z * n1z;
-        if (d1 < margin) {
-          const push = margin - d1;
-          x += n1x * push;
-          z += n1z * push;
-        }
-      }
-    }
+): number {
+  if (sectorCount <= 1) {
+    let wrapped = arcAngle % (Math.PI * 2);
+    if (wrapped < 0) wrapped += Math.PI * 2;
+    return wrapped;
   }
 
-  const dist = Math.hypot(x, z);
-  if (dist > RAFT.playerMaxRadius) {
-    const scale = RAFT.playerMaxRadius / dist;
-    x *= scale;
-    z *= scale;
-  }
-
-  return { localX: x, localZ: z };
+  const bounds = getSectorBounds(sectorIndex, sectorCount);
+  const margin = Math.min(RAFT.playerArcMarginRad, bounds.spanRadians * 0.28);
+  const maxOffset = Math.max(0.01, bounds.spanRadians * 0.5 - margin);
+  const rel = normalizeAngle(arcAngle - bounds.centerAngle);
+  const clampedRel = Math.max(-maxOffset, Math.min(maxOffset, rel));
+  return bounds.centerAngle + clampedRel;
 }
 
+export function derivePerimeterPose(
+  arcAngle: number,
+  aimOffset: number
+): { localX: number; localZ: number; localFacing: number } {
+  return {
+    localX: RAFT.gripRadius * Math.cos(arcAngle),
+    localZ: RAFT.gripRadius * Math.sin(arcAngle),
+    localFacing: normalizeAngle(arcAngle + Math.PI + aimOffset)
+  };
+}
+
+export function createPlayerSpawnInSector(sectorIndex: number, sectorCount: number): PlayerSimState {
+  const bounds = getSectorBounds(sectorIndex, sectorCount);
+  const arcAngle = bounds.centerAngle;
+  const pose = derivePerimeterPose(arcAngle, 0);
+
+  return {
+    arcAngle,
+    aimOffset: 0,
+    localX: pose.localX,
+    localZ: pose.localZ,
+    localFacing: pose.localFacing,
+    moveSpeedNorm: 0,
+    gas: PLAYER_PHYSICS.maxGas,
+    isFarting: false,
+    fartLockedOut: false
+  };
+}
+
+export function clampPlayerToSectorArc(
+  state: PlayerSimState,
+  sectorIndex: number,
+  sectorCount: number
+): PlayerSimState {
+  const arcAngle = clampAngleToArc(state.arcAngle, sectorIndex, sectorCount);
+  const pose = derivePerimeterPose(arcAngle, state.aimOffset);
+  return {
+    ...state,
+    arcAngle,
+    localX: pose.localX,
+    localZ: pose.localZ,
+    localFacing: pose.localFacing
+  };
+}
+
+function approach(current: number, target: number, maxStep: number): number {
+  if (current < target) return Math.min(current + maxStep, target);
+  if (current > target) return Math.max(current - maxStep, target);
+  return target;
+}
+
+/**
+ * Restricted perimeter movement: players hang onto the outer circumference of the floating ring
+ * and can only slide and angle their kick/aim along their assigned angular arc.
+ */
 export function stepPlayerInSector(
   prev: PlayerSimState,
   input: InputState,
@@ -174,15 +177,18 @@ export function stepPlayerInSector(
   }
 
   const moveMag = Math.min(1, mag);
-  let localFacing = prev.localFacing;
-  if (moveMag > 0.08) {
-    const targetFacing = Math.atan2(moveZ, moveX);
-    localFacing = lerpAngle(prev.localFacing, targetFacing, PLAYER_PHYSICS.turnSpeed * dt);
-  }
 
-  const rawX = prev.localX + moveX * PLAYER_PHYSICS.moveSpeed * dt;
-  const rawZ = prev.localZ + moveZ * PLAYER_PHYSICS.moveSpeed * dt;
-  const clamped = clampPositionToSector(rawX, rawZ, sectorIndex, sectorCount);
+  // Project joystick intent onto the ring perimeter tangent at current arcAngle
+  const tangentX = -Math.sin(prev.arcAngle);
+  const tangentZ = Math.cos(prev.arcAngle);
+  const tangentDot = moveX * tangentX + moveZ * tangentZ;
+
+  const rawArc = prev.arcAngle + tangentDot * PLAYER_PHYSICS.arcMoveSpeed * dt;
+  const arcAngle = clampAngleToArc(rawArc, sectorIndex, sectorCount);
+
+  const targetAim = moveMag > 0.08 ? -tangentDot * PLAYER_PHYSICS.aimMaxOffsetRad : 0;
+  const aimOffset = approach(prev.aimOffset, targetAim, PLAYER_PHYSICS.aimTurnSpeed * dt);
+  const pose = derivePerimeterPose(arcAngle, aimOffset);
 
   let gas = prev.gas;
   let fartLockedOut = prev.fartLockedOut;
@@ -207,10 +213,12 @@ export function stepPlayerInSector(
   }
 
   return {
-    localX: clamped.localX,
-    localZ: clamped.localZ,
-    localFacing,
-    moveSpeedNorm: moveMag,
+    arcAngle,
+    aimOffset,
+    localX: pose.localX,
+    localZ: pose.localZ,
+    localFacing: pose.localFacing,
+    moveSpeedNorm: Math.min(1, Math.abs(tangentDot) + (moveMag > 0.1 ? 0.25 : 0)),
     gas,
     isFarting,
     fartLockedOut
@@ -276,9 +284,8 @@ export function stepRaftPhysics(
   let x = prev.x + vx * dt;
   let z = prev.z + vz * dt;
 
-  // Vertical ramp jump, waterfall airtime, and buoyancy bob
   const time = prev.time + dt;
-  const bobOffset = Math.sin(time * 2.2) * 0.06 + Math.cos(x * 0.2 + z * 0.15 + time * 1.6) * 0.03;
+  const bobOffset = Math.sin(time * 2.4) * 0.055 + Math.cos(x * 0.2 + z * 0.15 + time * 1.8) * 0.025;
   const targetSurfaceY = waterY + (env?.rampHeightOffset ?? 0) + bobOffset;
 
   let vy = prev.vy - RAFT.gravityY * dt;
@@ -293,8 +300,8 @@ export function stepRaftPhysics(
   }
 
   if (mapDef) {
-    if (z > mapDef.startZ + 12) {
-      z = mapDef.startZ + 12;
+    if (z > mapDef.startZ + 14) {
+      z = mapDef.startZ + 14;
       if (vz > 0) vz = -vz * 0.35;
     } else if (z < mapDef.finishZ - 14) {
       z = mapDef.finishZ - 14;
