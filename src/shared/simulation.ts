@@ -1,4 +1,6 @@
 import { PLAYER_PHYSICS, RAFT } from './constants.js';
+import type { GameMapDef } from './maps.js';
+import { computeObstacleForces, resolveObstacleCollisions } from './obstacles.js';
 import type { InputState, PlayerSimState, RaftState } from './protocol.js';
 
 export interface SectorBounds {
@@ -35,9 +37,6 @@ export function getSectorBounds(sectorIndex: number, sectorCount: number): Secto
   };
 }
 
-/**
- * Transform raft-local XZ point or direction into world XZ using Three.js Y-rotation convention.
- */
 export function raftLocalToWorld(
   localX: number,
   localZ: number,
@@ -51,9 +50,6 @@ export function raftLocalToWorld(
   };
 }
 
-/**
- * Transform world XZ direction into raft-local XZ direction.
- */
 export function worldToRaftLocal(
   worldX: number,
   worldZ: number,
@@ -84,10 +80,9 @@ export function createInitialRaftState(): RaftState {
 
 export function createPlayerSpawnInSector(sectorIndex: number, sectorCount: number): PlayerSimState {
   const bounds = getSectorBounds(sectorIndex, sectorCount);
-  const spawnRadius = RAFT.radius * 0.54;
+  const spawnRadius = RAFT.radius * 0.52;
   const localX = Math.cos(bounds.centerAngle) * spawnRadius;
   const localZ = Math.sin(bounds.centerAngle) * spawnRadius;
-  // Face toward the center of the raft initially (aiming outward-farting thrust forward across center)
   const localFacing = normalizeAngle(bounds.centerAngle + Math.PI);
 
   return {
@@ -114,9 +109,6 @@ function lerpAngle(current: number, target: number, maxStep: number): number {
   return normalizeAngle(current + Math.sign(diff) * maxStep);
 }
 
-/**
- * Constrain raft-local coordinates strictly inside the assigned angular sector and circular deck.
- */
 export function clampPositionToSector(
   localX: number,
   localZ: number,
@@ -130,14 +122,11 @@ export function clampPositionToSector(
     const bounds = getSectorBounds(sectorIndex, sectorCount);
     const margin = RAFT.playerColliderRadius;
 
-    // Inward normal for startAngle ray (+90 deg in XZ)
     const n0x = -Math.sin(bounds.startAngle);
     const n0z = Math.cos(bounds.startAngle);
-    // Inward normal for endAngle ray (-90 deg in XZ)
     const n1x = Math.sin(bounds.endAngle);
     const n1z = -Math.cos(bounds.endAngle);
 
-    // Iteratively project onto both radial boundary half-planes so wedge apex & walls resolve cleanly
     for (let iter = 0; iter < 3; iter++) {
       const d0 = x * n0x + z * n0z;
       if (d0 < margin) {
@@ -227,14 +216,15 @@ export function stepPlayerInSector(
 }
 
 /**
- * Rigid-body raft integration: sums fart thrust forces at each player's world offset
- * from the center of mass, computing linear acceleration, torque (r x F), water drag,
- * angular damping, and simplified buoyancy.
+ * Rigid-body circular boat integration with player fart thrust, torque (r x F),
+ * environmental currents/whirlpools, map-specific water drag, obstacle collisions,
+ * and simplified buoyancy.
  */
 export function stepRaftPhysics(
   prev: RaftState,
   players: readonly RaftForceSample[],
-  dt: number
+  dt: number,
+  mapDef?: GameMapDef
 ): RaftState {
   let totalForceX = 0;
   let totalForceZ = 0;
@@ -243,10 +233,7 @@ export function stepRaftPhysics(
   for (const player of players) {
     if (!player.isFarting) continue;
 
-    // Player offset from raft center of mass in world XZ
     const offset = raftLocalToWorld(player.localX, player.localZ, prev.angle);
-
-    // Thrust points in the character's facing direction (opposite to fart emission)
     const localDirX = Math.cos(player.localFacing);
     const localDirZ = Math.sin(player.localFacing);
     const worldDir = raftLocalToWorld(localDirX, localDirZ, prev.angle);
@@ -256,15 +243,22 @@ export function stepRaftPhysics(
 
     totalForceX += fx;
     totalForceZ += fz;
-
-    // Cross product (r x F)_y = r_z * F_x - r_x * F_z in Three.js Y-up right-handed coords
     totalTorqueY += offset.z * fx - offset.x * fz;
   }
 
-  // Water linear resistance (linear + quadratic drag)
+  if (mapDef) {
+    const env = computeObstacleForces(prev, mapDef.obstacles);
+    totalForceX += env.forceX;
+    totalForceZ += env.forceZ;
+    totalTorqueY += env.torqueY;
+  }
+
+  const dragMult = mapDef?.waterDragMultiplier ?? 1;
+  const angularDragMult = mapDef?.angularDragMultiplier ?? 1;
+
   const speed = Math.hypot(prev.vx, prev.vz);
-  const dragX = -(RAFT.waterLinearDrag + RAFT.waterQuadDrag * speed) * prev.vx;
-  const dragZ = -(RAFT.waterLinearDrag + RAFT.waterQuadDrag * speed) * prev.vz;
+  const dragX = -(RAFT.waterLinearDrag + RAFT.waterQuadDrag * speed) * dragMult * prev.vx;
+  const dragZ = -(RAFT.waterLinearDrag + RAFT.waterQuadDrag * speed) * dragMult * prev.vz;
 
   const ax = (totalForceX + dragX) / RAFT.mass;
   const az = (totalForceZ + dragZ) / RAFT.mass;
@@ -275,40 +269,50 @@ export function stepRaftPhysics(
   let x = prev.x + vx * dt;
   let z = prev.z + vz * dt;
 
-  // Soft ocean boundary bounce so raft never escapes the visible water arena
-  const distFromOrigin = Math.hypot(x, z);
-  if (distFromOrigin > RAFT.arenaLimit) {
-    const nx = x / distFromOrigin;
-    const nz = z / distFromOrigin;
-    x = nx * RAFT.arenaLimit;
-    z = nz * RAFT.arenaLimit;
-    const radialVel = vx * nx + vz * nz;
-    if (radialVel > 0) {
-      vx -= 1.4 * radialVel * nx;
-      vz -= 1.4 * radialVel * nz;
+  // Keep boat inside start/finish river bounds when map is active
+  if (mapDef) {
+    if (z > mapDef.startZ + 12) {
+      z = mapDef.startZ + 12;
+      if (vz > 0) vz = -vz * 0.35;
+    } else if (z < mapDef.finishZ - 14) {
+      z = mapDef.finishZ - 14;
+      if (vz < 0) vz = -vz * 0.35;
+    }
+  } else {
+    const distFromOrigin = Math.hypot(x, z);
+    if (distFromOrigin > RAFT.arenaLimit) {
+      const nx = x / distFromOrigin;
+      const nz = z / distFromOrigin;
+      x = nx * RAFT.arenaLimit;
+      z = nz * RAFT.arenaLimit;
+      const radialVel = vx * nx + vz * nz;
+      if (radialVel > 0) {
+        vx -= 1.4 * radialVel * nx;
+        vz -= 1.4 * radialVel * nz;
+      }
     }
   }
 
-  // Angular damping
   const angularDrag =
-    -(RAFT.waterAngularDrag + RAFT.waterQuadAngularDrag * Math.abs(prev.omega)) * prev.omega;
+    -(RAFT.waterAngularDrag + RAFT.waterQuadAngularDrag * Math.abs(prev.omega)) *
+    angularDragMult *
+    prev.omega;
   const alpha = (totalTorqueY + angularDrag) / RAFT.inertia;
 
   const omega = prev.omega + alpha * dt;
   const angle = normalizeAngle(prev.angle + omega * dt);
 
-  // Simplified buoyancy bob + acceleration tilt
   const time = prev.time + dt;
-  const y = Math.sin(time * 2.2) * 0.07 + Math.cos(x * 0.2 + z * 0.15 + time * 1.6) * 0.035;
+  const y = Math.sin(time * 2.2) * 0.08 + Math.cos(x * 0.2 + z * 0.15 + time * 1.6) * 0.04;
 
   const localAccel = worldToRaftLocal(ax, az, angle);
-  const targetTiltX = Math.max(-0.08, Math.min(0.08, localAccel.z * 0.008));
-  const targetTiltZ = Math.max(-0.08, Math.min(0.08, -localAccel.x * 0.008));
+  const targetTiltX = Math.max(-0.09, Math.min(0.09, localAccel.z * 0.008));
+  const targetTiltZ = Math.max(-0.09, Math.min(0.09, -localAccel.x * 0.008));
   const tiltLerp = Math.min(1, 6 * dt);
   const tiltX = prev.tiltX + (targetTiltX - prev.tiltX) * tiltLerp;
   const tiltZ = prev.tiltZ + (targetTiltZ - prev.tiltZ) * tiltLerp;
 
-  return {
+  let next: RaftState = {
     x,
     y,
     z,
@@ -320,4 +324,10 @@ export function stepRaftPhysics(
     tiltZ,
     time
   };
+
+  if (mapDef) {
+    next = resolveObstacleCollisions(next, mapDef.obstacles, mapDef.riverHalfWidth);
+  }
+
+  return next;
 }

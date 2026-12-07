@@ -1,9 +1,11 @@
+import type { MapId } from './maps.js';
+
 export type MatchPhase = 'waiting' | 'racing' | 'finished';
 
 export interface InputState {
-  /** Raft-local X movement intent in [-1, 1] */
+  /** Boat-local X movement intent in [-1, 1] */
   moveX: number;
-  /** Raft-local Z movement intent in [-1, 1] */
+  /** Boat-local Z movement intent in [-1, 1] */
   moveZ: number;
   /** Hold-to-fart trigger */
   fart: boolean;
@@ -69,7 +71,14 @@ export type ClientMessage =
       fart: boolean;
     }
   | {
+      type: 'select_map';
+      mapId: MapId;
+    }
+  | {
       type: 'start_match';
+    }
+  | {
+      type: 'restart_match';
     }
   | {
       type: 'new_match';
@@ -85,11 +94,15 @@ export type ServerMessage =
   | {
       type: 'welcome';
       playerId: number;
+      hostPlayerId: number;
       sessionId: string;
       tickRate: number;
       maxPlayers: number;
       serverTime: number;
       phase: MatchPhase;
+      mapId: MapId;
+      checkpointIndex: number;
+      raceProgress: number;
       sectorCount: number;
       player: PlayerNetState;
       raft: RaftState;
@@ -99,7 +112,11 @@ export type ServerMessage =
       tick: number;
       serverTime: number;
       actualTickRate: number;
+      hostPlayerId: number;
       phase: MatchPhase;
+      mapId: MapId;
+      checkpointIndex: number;
+      raceProgress: number;
       matchElapsedMs: number;
       finishTimeMs: number | null;
       sectorCount: number;
@@ -142,6 +159,13 @@ function clampAxis(v: number): number {
   return Math.max(-1, Math.min(1, v));
 }
 
+const VALID_MAP_IDS: ReadonlySet<string> = new Set([
+  'tropical_trouble',
+  'waterpark_chaos',
+  'frozen_farts',
+  'pirate_panic'
+]);
+
 export function parseClientMessage(raw: string): ClientMessage | null {
   let data: unknown;
   try {
@@ -179,8 +203,17 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     };
   }
 
+  if (msg.type === 'select_map') {
+    if (typeof msg.mapId !== 'string' || !VALID_MAP_IDS.has(msg.mapId)) return null;
+    return { type: 'select_map', mapId: msg.mapId as MapId };
+  }
+
   if (msg.type === 'start_match') {
     return { type: 'start_match' };
+  }
+
+  if (msg.type === 'restart_match') {
+    return { type: 'restart_match' };
   }
 
   if (msg.type === 'new_match') {

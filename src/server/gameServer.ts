@@ -1,11 +1,12 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import {
-  COURSE,
   FIXED_DT,
   MAX_PLAYERS,
   PLAYER_THEMES,
+  RAFT,
   TICK_RATE
 } from '../shared/constants.js';
+import { DEFAULT_MAP_ID, GameMapDef, MapId, getMapById } from '../shared/maps.js';
 import {
   EMPTY_INPUT,
   InputState,
@@ -65,8 +66,10 @@ export class GameServer {
   private accumulatorSec = 0;
 
   private phase: MatchPhase = 'waiting';
+  private mapId: MapId = DEFAULT_MAP_ID;
   private sectorCount = 1;
   private raft: RaftState = createInitialRaftState();
+  private checkpointIndex = 0;
   private matchStartTimeMs = 0;
   private finishTimeMs: number | null = null;
 
@@ -120,8 +123,18 @@ export class GameServer {
     return count;
   }
 
-  getSlotCount(): number {
-    return this.players.size;
+  getHostPlayerId(): number {
+    let lowest = Number.MAX_SAFE_INTEGER;
+    for (const p of this.players.values()) {
+      if (p.connected && p.id < lowest) {
+        lowest = p.id;
+      }
+    }
+    return lowest === Number.MAX_SAFE_INTEGER ? 0 : lowest;
+  }
+
+  getMapId(): MapId {
+    return this.mapId;
   }
 
   getSectorCount(): number {
@@ -138,6 +151,16 @@ export class GameServer {
 
   getRaftState(): RaftState {
     return this.raft;
+  }
+
+  private getCurrentMap(): GameMapDef {
+    return getMapById(this.mapId);
+  }
+
+  private computeRaceProgress(map: GameMapDef): number {
+    const span = Math.max(1, map.startZ - map.finishZ);
+    const raw = (map.startZ - this.raft.z) / span;
+    return Math.max(0, Math.min(1, raw));
   }
 
   private scheduleLoop(): void {
@@ -216,6 +239,7 @@ export class GameServer {
       );
     }
 
+    const map = this.getCurrentMap();
     this.raft = stepRaftPhysics(
       this.raft,
       Array.from(this.players.values(), (p) => ({
@@ -224,12 +248,22 @@ export class GameServer {
         localFacing: p.state.localFacing,
         isFarting: p.state.isFarting
       })),
-      FIXED_DT
+      FIXED_DT,
+      map
     );
 
     if (this.phase === 'racing' && this.finishTimeMs === null) {
-      const distToFinish = Math.hypot(this.raft.x, this.raft.z - COURSE.finishZ);
-      if (distToFinish <= COURSE.finishRadius) {
+      if (this.checkpointIndex < map.checkpoints.length) {
+        const cp = map.checkpoints[this.checkpointIndex];
+        const dist = Math.hypot(this.raft.x - cp.x, this.raft.z - cp.z);
+        if (dist <= cp.radius + RAFT.radius * 0.4) {
+          this.checkpointIndex += 1;
+        }
+      }
+
+      const distToFinish = Math.hypot(this.raft.x, this.raft.z - map.finishZ);
+      if (distToFinish <= map.finishRadius + RAFT.radius * 0.35 && this.raft.z <= map.finishZ + 2) {
+        this.checkpointIndex = map.checkpoints.length;
         this.finishTimeMs = nowMs - this.matchStartTimeMs;
         this.phase = 'finished';
       }
@@ -266,8 +300,16 @@ export class GameServer {
     });
   }
 
+  private handleSelectMap(requesterId: number, mapId: MapId): void {
+    if (this.phase !== 'waiting') return;
+    if (requesterId !== this.getHostPlayerId()) return;
+    this.mapId = mapId;
+    this.raft = createInitialRaftState();
+    this.checkpointIndex = 0;
+    this.broadcastSnapshot();
+  }
+
   private handleStartMatch(): void {
-    // Drop any stale disconnected slots before locking match sectors
     for (const [id, slot] of this.players.entries()) {
       if (!slot.connected) {
         this.players.delete(id);
@@ -277,6 +319,22 @@ export class GameServer {
 
     this.recalculateLobbySectors(true);
     this.raft = createInitialRaftState();
+    this.checkpointIndex = 0;
+    this.phase = 'racing';
+    this.matchStartTimeMs = Date.now();
+    this.finishTimeMs = null;
+    this.broadcastSnapshot();
+  }
+
+  private handleRestartMatch(): void {
+    if (this.players.size === 0) return;
+    for (const player of this.players.values()) {
+      player.state = createPlayerSpawnInSector(player.sectorIndex, this.sectorCount);
+      player.inputQueue = [];
+      player.lastInput = EMPTY_INPUT;
+    }
+    this.raft = createInitialRaftState();
+    this.checkpointIndex = 0;
     this.phase = 'racing';
     this.matchStartTimeMs = Date.now();
     this.finishTimeMs = null;
@@ -284,13 +342,13 @@ export class GameServer {
   }
 
   private handleNewMatch(): void {
-    // Remove disconnected players and recalculate equal sectors for connected players
     for (const [id, slot] of this.players.entries()) {
       if (!slot.connected) {
         this.players.delete(id);
       }
     }
     this.phase = 'waiting';
+    this.checkpointIndex = 0;
     this.matchStartTimeMs = 0;
     this.finishTimeMs = null;
     this.raft = createInitialRaftState();
@@ -333,8 +391,18 @@ export class GameServer {
       const player = this.players.get(meta.playerId);
       if (!player) return;
 
+      if (msg.type === 'select_map') {
+        this.handleSelectMap(player.id, msg.mapId);
+        return;
+      }
+
       if (msg.type === 'start_match') {
         this.handleStartMatch();
+        return;
+      }
+
+      if (msg.type === 'restart_match') {
+        this.handleRestartMatch();
         return;
       }
 
@@ -370,7 +438,7 @@ export class GameServer {
       this.send(ws, {
         type: 'error',
         code: 'ALREADY_JOINED',
-        message: 'You are already on the raft.'
+        message: 'You are already on the boat.'
       });
       return;
     }
@@ -378,7 +446,6 @@ export class GameServer {
     const sessionId = sanitizeSessionId(rawSessionId) || `sess_${this.nextPlayerId}_${Date.now()}`;
     const cleanName = sanitizeNickname(rawName);
 
-    // Check if an existing slot matches this sessionId (preserves sector on temporary disconnect!)
     for (const existing of this.players.values()) {
       if (existing.sessionId === sessionId) {
         if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
@@ -396,15 +463,20 @@ export class GameServer {
         existing.lastProcessedInputSeq = 0;
 
         meta.playerId = existing.id;
+        const map = this.getCurrentMap();
 
         this.send(ws, {
           type: 'welcome',
           playerId: existing.id,
+          hostPlayerId: this.getHostPlayerId(),
           sessionId: existing.sessionId,
           tickRate: TICK_RATE,
           maxPlayers: MAX_PLAYERS,
           serverTime: Date.now(),
           phase: this.phase,
+          mapId: this.mapId,
+          checkpointIndex: this.checkpointIndex,
+          raceProgress: this.computeRaceProgress(map),
           sectorCount: this.sectorCount,
           player: this.serializePlayer(existing),
           raft: this.raft
@@ -414,12 +486,11 @@ export class GameServer {
       }
     }
 
-    // Do not alter locked race sectors mid-match for brand-new players
     if (this.phase === 'racing') {
       this.send(ws, {
         type: 'error',
         code: 'MATCH_LOCKED',
-        message: 'Match in progress! Wait for the next round.'
+        message: 'Race in progress! Wait for the next round.'
       });
       return;
     }
@@ -428,7 +499,7 @@ export class GameServer {
       this.send(ws, {
         type: 'error',
         code: 'ROOM_FULL',
-        message: `Raft is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`
+        message: `Boat is full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`
       });
       return;
     }
@@ -457,14 +528,20 @@ export class GameServer {
     this.players.set(id, slot);
     this.recalculateLobbySectors(this.phase === 'waiting');
 
+    const map = this.getCurrentMap();
+
     this.send(ws, {
       type: 'welcome',
       playerId: id,
+      hostPlayerId: this.getHostPlayerId(),
       sessionId,
       tickRate: TICK_RATE,
       maxPlayers: MAX_PLAYERS,
       serverTime: Date.now(),
       phase: this.phase,
+      mapId: this.mapId,
+      checkpointIndex: this.checkpointIndex,
+      raceProgress: this.computeRaceProgress(map),
       sectorCount: this.sectorCount,
       player: this.serializePlayer(slot),
       raft: this.raft
@@ -493,21 +570,17 @@ export class GameServer {
     };
 
     if (this.phase === 'waiting') {
-      // In lobby/waiting, dynamically reclaim & recalculate sectors cleanly
       this.players.delete(slot.id);
       this.recalculateLobbySectors(false);
       this.broadcast({ type: 'player_left', playerId: slot.id });
-    } else {
-      // During active race/finished, preserve slot & sector assignment for reconnection;
-      // if ALL players disconnect, reset back to waiting so lobby isn't stuck locked!
-      if (this.getPlayerCount() === 0) {
-        this.players.clear();
-        this.phase = 'waiting';
-        this.sectorCount = 1;
-        this.raft = createInitialRaftState();
-        this.matchStartTimeMs = 0;
-        this.finishTimeMs = null;
-      }
+    } else if (this.getPlayerCount() === 0) {
+      this.players.clear();
+      this.phase = 'waiting';
+      this.sectorCount = 1;
+      this.checkpointIndex = 0;
+      this.raft = createInitialRaftState();
+      this.matchStartTimeMs = 0;
+      this.finishTimeMs = null;
     }
 
     this.broadcastSnapshot();
@@ -559,13 +632,18 @@ export class GameServer {
   private broadcastSnapshot(): void {
     if (this.getPlayerCount() === 0) return;
 
+    const map = this.getCurrentMap();
     const nowMs = Date.now();
     const snapshot: ServerMessage = {
       type: 'snapshot',
       tick: this.tick,
       serverTime: nowMs,
       actualTickRate: this.measuredTickRate,
+      hostPlayerId: this.getHostPlayerId(),
       phase: this.phase,
+      mapId: this.mapId,
+      checkpointIndex: this.checkpointIndex,
+      raceProgress: this.computeRaceProgress(map),
       matchElapsedMs: this.phase === 'racing' ? nowMs - this.matchStartTimeMs : 0,
       finishTimeMs: this.finishTimeMs,
       sectorCount: this.sectorCount,
