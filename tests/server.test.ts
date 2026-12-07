@@ -162,20 +162,20 @@ test('preserves sector on temporary disconnect during race and recalculates on n
       raceSnap.type === 'snapshot' ? raceSnap.players.find((p) => p.name === 'Racer3')! : null;
     assert.ok(racer3Original);
 
-    // Mid-race new stranger is rejected cleanly
-    const stranger = await connectClient(running.port, 'stranger_sess');
-    sockets.push(stranger.ws);
-    stranger.ws.send(
-      JSON.stringify({ type: 'join', name: 'Intruder', sessionId: stranger.sessionId })
+    // Mid-race late joiner can board the boat without blocking, and existing racers keep their sectors
+    const lateJoiner = await connectClient(running.port, 'late_sess');
+    sockets.push(lateJoiner.ws);
+    lateJoiner.ws.send(
+      JSON.stringify({ type: 'join', name: 'LateMate', sessionId: lateJoiner.sessionId })
     );
-    const lockedErr = await stranger.nextMessage((m) => m.type === 'error');
-    assert.equal(lockedErr.type, 'error');
-    if (lockedErr.type === 'error') {
-      assert.equal(lockedErr.code, 'MATCH_LOCKED');
+    const lateWelcome = await lateJoiner.nextMessage((m) => m.type === 'welcome');
+    assert.equal(lateWelcome.type, 'welcome');
+    if (lateWelcome.type === 'welcome') {
+      assert.equal(lateWelcome.sectorCount, 5);
+      assert.equal(lateWelcome.player.sectorIndex, 4);
     }
-    stranger.ws.close();
 
-    // Racer3 temporarily disconnects mid-race: sectorCount stays 4, slot preserved
+    // Racer3 temporarily disconnects mid-race: sectorCount stays 5, slot preserved
     clients[2].ws.close();
     const awaySnap = await clients[0].nextMessage(
       (m) =>
@@ -184,7 +184,7 @@ test('preserves sector on temporary disconnect during race and recalculates on n
     );
     assert.equal(awaySnap.type, 'snapshot');
     if (awaySnap.type === 'snapshot') {
-      assert.equal(awaySnap.sectorCount, 4);
+      assert.equal(awaySnap.sectorCount, 5);
     }
 
     // Racer3 reconnects with same sessionId -> reclaims exact sectorIndex and color
@@ -198,15 +198,17 @@ test('preserves sector on temporary disconnect during race and recalculates on n
     if (rejoinWelcome.type === 'welcome') {
       assert.equal(rejoinWelcome.player.sectorIndex, racer3Original.sectorIndex);
       assert.equal(rejoinWelcome.player.color, racer3Original.color);
-      assert.equal(rejoinWelcome.sectorCount, 4);
+      assert.equal(rejoinWelcome.sectorCount, 5);
     }
 
-    // Disconnect Racer4 permanently, then start New Match -> recalculates sectors for 3 players (120 deg each)
+    // Disconnect Racer4 and LateMate permanently, then New Match -> recalculates sectors for 3 players (120 deg each)
     clients[3].ws.close();
+    lateJoiner.ws.close();
     await clients[0].nextMessage(
       (m) =>
         m.type === 'snapshot' &&
-        m.players.some((p) => p.name === 'Racer4' && p.connected === false)
+        m.players.some((p) => p.name === 'Racer4' && p.connected === false) &&
+        m.players.some((p) => p.name === 'LateMate' && p.connected === false)
     );
 
     // Restart current map preserves locked race state & resets raft

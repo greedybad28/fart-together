@@ -490,15 +490,6 @@ export class GameServer {
       }
     }
 
-    if (this.phase === 'racing') {
-      this.send(ws, {
-        type: 'error',
-        code: 'MATCH_LOCKED',
-        message: 'Race in progress! Wait for the next round.'
-      });
-      return;
-    }
-
     if (this.players.size >= MAX_PLAYERS) {
       this.send(ws, {
         type: 'error',
@@ -530,7 +521,26 @@ export class GameServer {
 
     meta.playerId = id;
     this.players.set(id, slot);
-    this.recalculateLobbySectors(this.phase === 'waiting');
+
+    if (this.phase === 'waiting') {
+      this.recalculateLobbySectors(true);
+    } else {
+      // Preserve existing racers' sectorIndex & reserved slots while adding the late joiner cleanly
+      this.sectorCount = Math.max(1, this.players.size);
+      for (const existingPlayer of this.players.values()) {
+        const clamped = clampPositionToSector(
+          existingPlayer.state.localX,
+          existingPlayer.state.localZ,
+          existingPlayer.sectorIndex,
+          this.sectorCount
+        );
+        existingPlayer.state = {
+          ...existingPlayer.state,
+          localX: clamped.localX,
+          localZ: clamped.localZ
+        };
+      }
+    }
 
     const map = this.getCurrentMap();
 
