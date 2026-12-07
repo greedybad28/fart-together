@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LocalPredictor } from '../src/client/prediction.js';
-import { FIXED_DT, RAFT } from '../src/shared/constants.js';
-import { EMPTY_INPUT, type PlayerNetState } from '../src/shared/protocol.js';
+import { FIXED_DT, PLAYER_PHYSICS, RAFT } from '../src/shared/constants.js';
+import { GAME_MAPS, getMapById } from '../src/shared/maps.js';
+import {
+  computeObstacleForces,
+  evaluateRotatingBar,
+  evaluateTimedGate,
+  resolveObstacleCollisions
+} from '../src/shared/obstacles.js';
+import { type PlayerNetState } from '../src/shared/protocol.js';
 import {
   clampPositionToSector,
   createInitialRaftState,
@@ -173,4 +180,88 @@ test('client-side prediction reconciles cleanly inside dynamic sector', () => {
 
   const clamped = clampPositionToSector(predicted.localX, predicted.localZ, 1, 4);
   assert.ok(Math.abs(clamped.localX - predicted.localX) < 1e-4);
+});
+
+test('sustained fart duration lasts ~8 seconds (~3x longer) and regenerates smoothly', () => {
+  let player = createPlayerSpawnInSector(0, 2);
+  let fartTicks = 0;
+
+  for (let i = 0; i < 505; i++) {
+    player = stepPlayerInSector(player, { moveX: 0, moveZ: 0, fart: true }, 0, 2, FIXED_DT);
+    if (player.isFarting) fartTicks++;
+  }
+
+  const seconds = fartTicks * FIXED_DT;
+  assert.ok(seconds >= 7.8 && seconds <= 8.8, `Expected ~8.3s continuous fart, got ${seconds}s`);
+  assert.ok(player.gas < 2.0, `Expected gas depleted right after ~8.3s, got ${player.gas}`);
+
+  // Releasing for 1 second regenerates enough gas to immediately fart again (no long cooldown)
+  for (let i = 0; i < 60; i++) {
+    player = stepPlayerInSector(player, { moveX: 0, moveZ: 0, fart: false }, 0, 2, FIXED_DT);
+  }
+  assert.ok(player.gas >= PLAYER_PHYSICS.fartMinGasToStart);
+  player = stepPlayerInSector(player, { moveX: 0, moveZ: 0, fart: true }, 0, 2, FIXED_DT);
+  assert.equal(player.isFarting, true);
+});
+
+test('reusable obstacle collisions, whirlpool swirl, timed gates, and icy reduced drag', () => {
+  assert.equal(GAME_MAPS.length, 4);
+
+  // Rotating bar imparts bounce & spin
+  const bar = {
+    id: 'test-bar',
+    type: 'rotating_bar' as const,
+    kind: 'log' as const,
+    x: 0,
+    z: -10,
+    length: 12,
+    thickness: 1.6,
+    speed: 1.5,
+    phase: 0
+  };
+  const evalBar = evaluateRotatingBar(bar, 0);
+  assert.equal(evalBar.angle, 0);
+
+  const collidingRaft = { ...createInitialRaftState(), x: 2, z: -6, vz: -5 };
+  const afterHit = resolveObstacleCollisions(collidingRaft, [bar], 22);
+  assert.ok(afterHit.z > collidingRaft.z, 'Boat should be pushed out of rotating bar');
+  assert.ok(afterHit.vz > collidingRaft.vz, 'Boat forward velocity should deflect');
+
+  // Timed gate opens and closes periodically
+  const gate = {
+    id: 'test-gate',
+    type: 'timed_gate' as const,
+    kind: 'bamboo_gate' as const,
+    x: 0,
+    z: -20,
+    maxGap: 14,
+    leafWidth: 10,
+    depth: 2,
+    period: 4,
+    phase: 0
+  };
+  const midOpen = evaluateTimedGate(gate, 1);
+  const closed = evaluateTimedGate(gate, 3);
+  assert.ok(midOpen.openRatio > 0.9);
+  assert.ok(closed.openRatio < 0.1);
+
+  // Whirlpool pulls and spins boat
+  const pirate = getMapById('pirate_panic');
+  const whirl = pirate.obstacles.find((o) => o.type === 'whirlpool')!;
+  assert.ok(whirl.type === 'whirlpool');
+  const nearWhirl = { ...createInitialRaftState(), x: whirl.x + 4, z: whirl.z };
+  const forces = computeObstacleForces(nearWhirl, [whirl]);
+  assert.ok(forces.forceX < 0, 'Whirlpool pulls boat inward');
+  assert.ok(Math.abs(forces.torqueY) > 10, 'Whirlpool imparts swirl torque');
+
+  // Frozen Farts has lower water drag so coasting retains more momentum than Tropical Trouble
+  const tropical = getMapById('tropical_trouble');
+  const frozen = getMapById('frozen_farts');
+  let rTrop = { ...createInitialRaftState(), vx: 6 };
+  let rIce = { ...createInitialRaftState(), vx: 6 };
+  for (let i = 0; i < 60; i++) {
+    rTrop = stepRaftPhysics(rTrop, [], FIXED_DT, tropical);
+    rIce = stepRaftPhysics(rIce, [], FIXED_DT, frozen);
+  }
+  assert.ok(rIce.vx > rTrop.vx, `Expected Frozen Farts vx (${rIce.vx}) > Tropical (${rTrop.vx})`);
 });

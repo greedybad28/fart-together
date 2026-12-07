@@ -208,6 +208,15 @@ test('preserves sector on temporary disconnect during race and recalculates on n
         m.type === 'snapshot' &&
         m.players.some((p) => p.name === 'Racer4' && p.connected === false)
     );
+
+    // Restart current map preserves locked race state & resets raft
+    clients[0].ws.send(JSON.stringify({ type: 'restart_match' }));
+    const restarted = await clients[0].nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'racing' && m.checkpointIndex === 0
+    );
+    assert.equal(restarted.type, 'snapshot');
+
+    // New Match returns to lobby and recalculates sectors for 3 players
     clients[0].ws.send(JSON.stringify({ type: 'new_match' }));
     const recalcSnap = await clients[0].nextMessage(
       (m) => m.type === 'snapshot' && m.phase === 'waiting' && m.sectorCount === 3
@@ -216,6 +225,14 @@ test('preserves sector on temporary disconnect during race and recalculates on n
     if (recalcSnap.type === 'snapshot') {
       assert.equal(recalcSnap.players.length, 3);
     }
+
+    // Host can select map in lobby; non-host cannot
+    clients[1].ws.send(JSON.stringify({ type: 'select_map', mapId: 'frozen_farts' }));
+    clients[0].ws.send(JSON.stringify({ type: 'select_map', mapId: 'pirate_panic' }));
+    const mapChanged = await clients[1].nextMessage(
+      (m) => m.type === 'snapshot' && m.mapId === 'pirate_panic'
+    );
+    assert.equal(mapChanged.type, 'snapshot');
   } finally {
     for (const ws of sockets) {
       try {

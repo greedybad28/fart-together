@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>Fart Together — 3D Raft LAN</title>
+    <title>Fart Together — 3D Boat LAN</title>
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -45,9 +45,15 @@
       </div>
 
       <div id="top-actions">
-        <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
-          Start Match
+        <button id="maps-btn" class="pill-btn pill-btn-accent" type="button" hidden>
+          Maps
         </button>
+        <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
+          Start Race
+        </button>
+        <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
+        <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
+        <button id="camera-btn" class="pill-btn" type="button">Cam</button>
         <button id="toggle-touch-btn" class="pill-btn" type="button" title="Toggle touch controls">
           Touch UI
         </button>
@@ -57,7 +63,24 @@
       </div>
     </header>
 
-    <div id="match-banner" hidden></div>
+    <div id="race-bar" hidden>
+      <span id="race-map-name" class="race-title">Tropical Trouble</span>
+      <span id="race-cp" class="race-stat">CP 0/3</span>
+      <div class="race-track">
+        <div id="race-progress-fill" class="race-fill"></div>
+      </div>
+      <span id="race-pct" class="race-stat">0%</span>
+      <span id="race-timer" class="race-stat">0.0s</span>
+    </div>
+
+    <div id="lobby-map-strip" hidden>
+      <div class="lobby-strip-header">
+        <span id="lobby-selected-title" class="race-title">Tropical Trouble</span>
+        <span id="lobby-selected-diff" class="diff-badge">Easy</span>
+        <span id="lobby-host-note" class="lobby-note"></span>
+      </div>
+      <div id="lobby-map-cards" class="map-cards-row"></div>
+    </div>
 
     <div id="controls-hint">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd> Move &amp; Aim</span>
@@ -79,10 +102,35 @@
       </div>
     </div>
 
+    <div id="camera-overlay" class="overlay" hidden>
+      <div class="card compact-card">
+        <div class="card-header">
+          <div>
+            <h2>Camera Tuning</h2>
+            <p class="subtitle">Playtest chase camera distance, height &amp; FOV</p>
+          </div>
+          <button id="close-camera-btn" type="button" class="pill-btn">Close</button>
+        </div>
+        <label class="slider-row">
+          <span>Distance: <strong id="cam-dist-val">21.5</strong>m</span>
+          <input id="cam-dist-input" type="range" min="14" max="32" step="0.5" value="21.5" />
+        </label>
+        <label class="slider-row">
+          <span>Elevation: <strong id="cam-height-val">15.2</strong>m</span>
+          <input id="cam-height-input" type="range" min="9" max="24" step="0.5" value="15.2" />
+        </label>
+        <label class="slider-row">
+          <span>FOV: <strong id="cam-fov-val">58</strong>°</span>
+          <input id="cam-fov-input" type="range" min="45" max="75" step="1" value="58" />
+        </label>
+        <button id="reset-camera-btn" type="button" class="secondary-btn">Reset Defaults</button>
+      </div>
+    </div>
+
     <div id="rotate-overlay" class="overlay" hidden>
       <div class="card compact-card">
         <h2>Rotate to Landscape</h2>
-        <p class="subtitle">Fart Together is designed for horizontal two-thumb raft play.</p>
+        <p class="subtitle">Fart Together is designed for horizontal two-thumb boat play.</p>
         <button id="dismiss-rotate-btn" type="button" class="secondary-btn">Continue Anyway</button>
       </div>
     </div>
@@ -92,7 +140,7 @@
         <div class="card-header">
           <div>
             <h1>Fart Together</h1>
-            <p class="subtitle">3D Raft Co-op on Local Wi-Fi</p>
+            <p class="subtitle">3D Boat Co-op on Local Wi-Fi</p>
           </div>
           <button id="join-qr-btn" type="button" class="pill-btn pill-btn-accent">QR Code</button>
         </div>
@@ -106,7 +154,7 @@
           enterkeyhint="go"
         />
         <p id="join-error" class="error-text" hidden></p>
-        <button id="join-button" type="submit">Join Raft</button>
+        <button id="join-button" type="submit">Join Boat</button>
       </form>
     </div>
 

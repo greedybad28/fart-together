@@ -1,12 +1,13 @@
 import './style.css';
 import QRCode from 'qrcode';
-import { FIXED_DT, MAX_PLAYERS, PLAYER_PHYSICS } from '../shared/constants.js';
+import { CAMERA_DEFAULTS, FIXED_DT, MAX_PLAYERS, PLAYER_PHYSICS } from '../shared/constants.js';
+import { DEFAULT_MAP_ID, GAME_MAPS, MapId, getMapById } from '../shared/maps.js';
 import type { InputState, MatchPhase, RaftState } from '../shared/protocol.js';
 import { createInitialRaftState, worldToRaftLocal } from '../shared/simulation.js';
 import { RemoteInterpolator, RenderablePlayer } from './interpolation.js';
 import { NetClient } from './netClient.js';
 import { LocalPredictor } from './prediction.js';
-import { RaftWorldRenderer } from './renderer.js';
+import { BoatWorldRenderer } from './renderer.js';
 import { MultiTouchController } from './touchControls.js';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -18,8 +19,35 @@ const hudPing = document.getElementById('hud-ping') as HTMLElement;
 const hudPlayers = document.getElementById('hud-players') as HTMLElement;
 const hudTickRate = document.getElementById('hud-tickrate') as HTMLElement;
 
+const mapsBtn = document.getElementById('maps-btn') as HTMLButtonElement;
 const matchActionBtn = document.getElementById('match-action-btn') as HTMLButtonElement;
-const matchBanner = document.getElementById('match-banner') as HTMLElement;
+const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
+const lobbyBtn = document.getElementById('lobby-btn') as HTMLButtonElement;
+const cameraBtn = document.getElementById('camera-btn') as HTMLButtonElement;
+
+const raceBar = document.getElementById('race-bar') as HTMLElement;
+const raceMapName = document.getElementById('race-map-name') as HTMLElement;
+const raceCp = document.getElementById('race-cp') as HTMLElement;
+const raceProgressFill = document.getElementById('race-progress-fill') as HTMLElement;
+const racePct = document.getElementById('race-pct') as HTMLElement;
+const raceTimer = document.getElementById('race-timer') as HTMLElement;
+
+const lobbyMapStrip = document.getElementById('lobby-map-strip') as HTMLElement;
+const lobbySelectedTitle = document.getElementById('lobby-selected-title') as HTMLElement;
+const lobbySelectedDiff = document.getElementById('lobby-selected-diff') as HTMLElement;
+const lobbyHostNote = document.getElementById('lobby-host-note') as HTMLElement;
+const lobbyMapCards = document.getElementById('lobby-map-cards') as HTMLElement;
+
+const cameraOverlay = document.getElementById('camera-overlay') as HTMLElement;
+const closeCameraBtn = document.getElementById('close-camera-btn') as HTMLButtonElement;
+const resetCameraBtn = document.getElementById('reset-camera-btn') as HTMLButtonElement;
+const camDistInput = document.getElementById('cam-dist-input') as HTMLInputElement;
+const camHeightInput = document.getElementById('cam-height-input') as HTMLInputElement;
+const camFovInput = document.getElementById('cam-fov-input') as HTMLInputElement;
+const camDistVal = document.getElementById('cam-dist-val') as HTMLElement;
+const camHeightVal = document.getElementById('cam-height-val') as HTMLElement;
+const camFovVal = document.getElementById('cam-fov-val') as HTMLElement;
+
 const controlsHint = document.getElementById('controls-hint') as HTMLElement;
 const toggleTouchBtn = document.getElementById('toggle-touch-btn') as HTMLButtonElement;
 const openQrBtn = document.getElementById('open-qr-btn') as HTMLButtonElement;
@@ -43,7 +71,7 @@ const disconnectTitle = document.getElementById('disconnect-title') as HTMLEleme
 const disconnectReason = document.getElementById('disconnect-reason') as HTMLElement;
 const reconnectButton = document.getElementById('reconnect-button') as HTMLButtonElement;
 
-const renderer = new RaftWorldRenderer(canvas);
+const renderer = new BoatWorldRenderer(canvas);
 const interpolator = new RemoteInterpolator();
 const touchControls = new MultiTouchController({
   root: document.getElementById('touch-controls') as HTMLElement,
@@ -68,8 +96,12 @@ function getOrCreateSessionId(): string {
 const sessionId = getOrCreateSessionId();
 let predictor: LocalPredictor | null = null;
 let localPlayerId: number | null = null;
+let hostPlayerId = 0;
 let latestRaft: RaftState = createInitialRaftState();
 let matchPhase: MatchPhase = 'waiting';
+let currentMapId: MapId = DEFAULT_MAP_ID;
+let checkpointIndex = 0;
+let raceProgress = 0;
 let matchElapsedMs = 0;
 let finishTimeMs: number | null = null;
 let sectorCount = 1;
@@ -80,6 +112,7 @@ let pingMs: number | null = null;
 let hasJoinedSession = false;
 let autoReconnectPending = false;
 let rotateDismissed = false;
+let lobbyStripExpanded = true;
 
 let lastNickname =
   sessionStorage.getItem('ft_nickname') || `Crew-${Math.floor(10 + Math.random() * 89)}`;
@@ -97,7 +130,8 @@ function isBlockingOverlayVisible(): boolean {
     !joinOverlay.hidden ||
     !disconnectOverlay.hidden ||
     !qrOverlay.hidden ||
-    !rotateOverlay.hidden
+    !rotateOverlay.hidden ||
+    !cameraOverlay.hidden
   );
 }
 
@@ -128,7 +162,6 @@ function readInputState(raftAngle: number): InputState {
     screenY /= mag;
   }
 
-  // Convert screen/camera-relative movement into raft-local XZ coordinates
   const camYaw = renderer.getCameraYaw();
   const cosCam = Math.cos(camYaw);
   const sinCam = Math.sin(camYaw);
@@ -194,6 +227,99 @@ toggleTouchBtn.addEventListener('click', () => {
 });
 syncControlsHint();
 
+// Camera Tuning Controls
+function syncCameraSliders(): void {
+  const cfg = renderer.getCameraConfig();
+  camDistInput.value = String(cfg.distance);
+  camHeightInput.value = String(cfg.height);
+  camFovInput.value = String(cfg.fov);
+  camDistVal.textContent = cfg.distance.toFixed(1);
+  camHeightVal.textContent = cfg.height.toFixed(1);
+  camFovVal.textContent = String(cfg.fov);
+}
+
+cameraBtn.addEventListener('click', () => {
+  syncCameraSliders();
+  cameraOverlay.hidden = false;
+});
+closeCameraBtn.addEventListener('click', () => {
+  cameraOverlay.hidden = true;
+});
+resetCameraBtn.addEventListener('click', () => {
+  renderer.setCameraConfig({ ...CAMERA_DEFAULTS });
+  syncCameraSliders();
+});
+camDistInput.addEventListener('input', () => {
+  const distance = Number(camDistInput.value);
+  renderer.setCameraConfig({ distance });
+  camDistVal.textContent = distance.toFixed(1);
+});
+camHeightInput.addEventListener('input', () => {
+  const height = Number(camHeightInput.value);
+  renderer.setCameraConfig({ height });
+  camHeightVal.textContent = height.toFixed(1);
+});
+camFovInput.addEventListener('input', () => {
+  const fov = Number(camFovInput.value);
+  renderer.setCameraConfig({ fov });
+  camFovVal.textContent = String(fov);
+});
+
+let lastMapCardsKey = '';
+
+// Lobby Map Cards Builder
+function renderMapCards(): void {
+  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
+  const key = `${currentMapId}|${isHost ? 1 : 0}`;
+  if (key === lastMapCardsKey) return;
+  lastMapCardsKey = key;
+
+  lobbyMapCards.innerHTML = '';
+
+  for (const map of GAME_MAPS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `map-card${map.id === currentMapId ? ' selected' : ''}`;
+    btn.disabled = !isHost;
+    btn.dataset.mapId = map.id;
+
+    const top = document.createElement('div');
+    top.className = 'map-card-top';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'map-swatch';
+    swatch.style.background = map.theme.bankColor;
+
+    const name = document.createElement('span');
+    name.className = 'map-card-name';
+    name.textContent = map.name;
+
+    top.append(swatch, name);
+
+    const diff = document.createElement('span');
+    diff.className = 'map-card-diff';
+    diff.textContent = map.difficulty;
+
+    const desc = document.createElement('span');
+    desc.className = 'map-card-desc';
+    desc.textContent = map.summary;
+
+    btn.append(top, diff, desc);
+    btn.addEventListener('click', () => {
+      if (isHost && netClient.isOpen()) {
+        netClient.sendSelectMap(map.id);
+      }
+    });
+
+    lobbyMapCards.appendChild(btn);
+  }
+}
+
+mapsBtn.addEventListener('click', () => {
+  lobbyStripExpanded = !lobbyStripExpanded;
+  updateHudMeta();
+});
+
 async function openQrModal(): Promise<void> {
   qrOverlay.hidden = false;
   qrSvgContainer.textContent = 'Generating...';
@@ -214,7 +340,7 @@ async function openQrModal(): Promise<void> {
       }
     }
   } catch {
-    // Fallback to origin
+    // Fallback
   }
 
   try {
@@ -251,39 +377,71 @@ function updateHudMeta(): void {
   hudTickRate.textContent = `${serverTickRate.toFixed(1)} Hz`;
   hudPing.textContent = pingMs !== null ? `${pingMs} ms` : '-- ms';
 
+  const activeMap = getMapById(currentMapId);
+  const isHost = localPlayerId !== null && localPlayerId === hostPlayerId;
+
   if (predictor) {
     const count = predictor.getSectorCount();
     const deg = Math.round(360 / Math.max(1, count));
     hudColorDot.style.background = predictor.getColor();
     hudZone.textContent = `Zone ${predictor.getSectorIndex() + 1}/${count} (${deg}°)`;
-    matchActionBtn.hidden = false;
+
     if (matchPhase === 'waiting') {
-      matchActionBtn.textContent = 'Start Match';
-      matchBanner.hidden = true;
-    } else if (matchPhase === 'racing') {
-      matchActionBtn.textContent = 'New Match';
-      matchBanner.hidden = false;
-      matchBanner.textContent = `Race Live • ${(matchElapsedMs / 1000).toFixed(1)}s • Steer to Green Gate`;
+      mapsBtn.hidden = false;
+      matchActionBtn.hidden = false;
+      matchActionBtn.textContent = 'Start Race';
+      restartBtn.hidden = true;
+      lobbyBtn.hidden = true;
+      raceBar.hidden = true;
+      lobbyMapStrip.hidden = !lobbyStripExpanded;
+      lobbySelectedTitle.textContent = activeMap.name;
+      lobbySelectedDiff.textContent = activeMap.difficulty;
+      lobbyHostNote.textContent = isHost ? 'You are Host — Pick a map' : 'Host selects map';
+      renderMapCards();
     } else {
-      matchActionBtn.textContent = 'New Match';
-      matchBanner.hidden = false;
-      const secs = finishTimeMs !== null ? (finishTimeMs / 1000).toFixed(2) : '--';
-      matchBanner.textContent = `Finished in ${secs}s! Tap New Match to recalculate zones`;
+      mapsBtn.hidden = true;
+      matchActionBtn.hidden = true;
+      restartBtn.hidden = false;
+      lobbyBtn.hidden = false;
+      lobbyMapStrip.hidden = true;
+      raceBar.hidden = false;
+
+      const totalCp = activeMap.checkpoints.length;
+      const pct = Math.round(raceProgress * 100);
+      raceMapName.textContent = activeMap.name;
+      raceCp.textContent = `CP ${checkpointIndex}/${totalCp}`;
+      raceProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, raceProgress)).toFixed(3)})`;
+      racePct.textContent = `${pct}%`;
+
+      if (matchPhase === 'finished') {
+        const secs = finishTimeMs !== null ? (finishTimeMs / 1000).toFixed(2) : '--';
+        raceTimer.textContent = `FINISH ${secs}s`;
+      } else {
+        raceTimer.textContent = `${(matchElapsedMs / 1000).toFixed(1)}s`;
+      }
     }
   } else {
     hudZone.textContent = 'Zone --';
     hudColorDot.style.background = '#94a3b8';
+    mapsBtn.hidden = true;
     matchActionBtn.hidden = true;
-    matchBanner.hidden = true;
+    restartBtn.hidden = true;
+    lobbyBtn.hidden = true;
+    raceBar.hidden = true;
+    lobbyMapStrip.hidden = true;
   }
 }
 
 const netClient = new NetClient({
   onWelcome: (msg) => {
     localPlayerId = msg.playerId;
+    hostPlayerId = msg.hostPlayerId;
     maxPlayers = msg.maxPlayers;
     serverTickRate = msg.tickRate;
     matchPhase = msg.phase;
+    currentMapId = msg.mapId;
+    checkpointIndex = msg.checkpointIndex;
+    raceProgress = msg.raceProgress;
     sectorCount = msg.sectorCount;
     latestRaft = msg.raft;
     predictor = new LocalPredictor(msg.player);
@@ -295,14 +453,18 @@ const netClient = new NetClient({
     disconnectOverlay.hidden = true;
     joinError.hidden = true;
     joinButton.disabled = false;
-    joinButton.textContent = 'Join Raft';
+    joinButton.textContent = 'Join Boat';
     connectedPlayerCount = Math.max(1, connectedPlayerCount);
     updateHudMeta();
   },
   onSnapshot: (msg) => {
     connectedPlayerCount = msg.players.filter((p) => p.connected).length;
+    hostPlayerId = msg.hostPlayerId;
     serverTickRate = msg.actualTickRate;
     matchPhase = msg.phase;
+    currentMapId = msg.mapId;
+    checkpointIndex = msg.checkpointIndex;
+    raceProgress = msg.raceProgress;
     matchElapsedMs = msg.matchElapsedMs;
     finishTimeMs = msg.finishTimeMs;
     sectorCount = msg.sectorCount;
@@ -319,7 +481,7 @@ const netClient = new NetClient({
     updateHudMeta();
   },
   onPlayerLeft: () => {
-    // Snapshot handles roster & sector updates immediately
+    // Handled via snapshot
   },
   onPingUpdate: (rtt) => {
     pingMs = rtt;
@@ -330,7 +492,7 @@ const netClient = new NetClient({
     joinError.textContent = message;
     joinError.hidden = false;
     joinButton.disabled = false;
-    joinButton.textContent = 'Join Raft';
+    joinButton.textContent = 'Join Boat';
     joinOverlay.hidden = false;
     disconnectOverlay.hidden = true;
   },
@@ -356,10 +518,17 @@ const netClient = new NetClient({
 });
 
 matchActionBtn.addEventListener('click', () => {
-  if (!netClient.isOpen()) return;
-  if (matchPhase === 'waiting') {
+  if (netClient.isOpen()) {
     netClient.sendStartMatch();
-  } else {
+  }
+});
+restartBtn.addEventListener('click', () => {
+  if (netClient.isOpen()) {
+    netClient.sendRestartMatch();
+  }
+});
+lobbyBtn.addEventListener('click', () => {
+  if (netClient.isOpen()) {
     netClient.sendNewMatch();
   }
 });
@@ -372,7 +541,7 @@ document.addEventListener('visibilitychange', () => {
   if (hasJoinedSession && !netClient.isOpen() && (autoReconnectPending || !disconnectOverlay.hidden)) {
     autoReconnectPending = false;
     disconnectTitle.textContent = 'Reconnecting...';
-    disconnectReason.textContent = 'Restoring your raft zone...';
+    disconnectReason.textContent = 'Restoring your boat zone...';
     netClient.connectAndJoin(lastNickname, sessionId);
   }
 });
@@ -418,6 +587,7 @@ function frame(now: number): void {
   if (fpsElapsed >= 500) {
     const fps = Math.round((fpsFrames * 1000) / fpsElapsed);
     hudFps.textContent = String(fps);
+    renderer.reportFps(fps, fpsElapsed / 1000);
     fpsFrames = 0;
     fpsWindowStart = now;
   }
@@ -459,6 +629,8 @@ function frame(now: number): void {
   renderer.render(
     predictor ? world.raft : latestRaft,
     players,
+    currentMapId,
+    checkpointIndex,
     Math.max(1, sectorCount),
     localSectorIndex,
     frameDt

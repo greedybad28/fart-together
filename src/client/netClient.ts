@@ -1,4 +1,5 @@
 import { PING_INTERVAL_MS, WS_PATH } from '../shared/constants.js';
+import type { MapId } from '../shared/maps.js';
 import {
   ClientMessage,
   SequencedInput,
@@ -100,8 +101,16 @@ export class NetClient {
     });
   }
 
+  sendSelectMap(mapId: MapId): void {
+    this.send({ type: 'select_map', mapId });
+  }
+
   sendStartMatch(): void {
     this.send({ type: 'start_match' });
+  }
+
+  sendRestartMatch(): void {
+    this.send({ type: 'restart_match' });
   }
 
   sendNewMatch(): void {
