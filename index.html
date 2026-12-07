@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Fart Together — 3D Raft LAN</title>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <header id="top-bar">
+      <div id="hud" aria-live="polite">
+        <div class="hud-item zone-pill">
+          <span id="hud-color-dot" class="color-dot"></span>
+          <span id="hud-zone" class="hud-value">Zone --</span>
+        </div>
+        <div class="hud-item gas-pill">
+          <span class="hud-label">GAS</span>
+          <div class="gas-track">
+            <div id="hud-gas-fill" class="gas-fill"></div>
+          </div>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">FPS</span>
+          <span id="hud-fps" class="hud-value">--</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">PING</span>
+          <span id="hud-ping" class="hud-value">-- ms</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">PLAYERS</span>
+          <span id="hud-players" class="hud-value">0 / 8</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">SERVER</span>
+          <span id="hud-tickrate" class="hud-value">-- Hz</span>
+        </div>
+      </div>
+
+      <div id="top-actions">
+        <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
+          Start Match
+        </button>
+        <button id="toggle-touch-btn" class="pill-btn" type="button" title="Toggle touch controls">
+          Touch UI
+        </button>
+        <button id="open-qr-btn" class="pill-btn pill-btn-accent" type="button">
+          Invite QR
+        </button>
+      </div>
+    </header>
+
+    <div id="match-banner" hidden></div>
+
+    <div id="controls-hint">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Arrows</kbd> Move &amp; Aim</span>
+      <span><kbd>Space</kbd> Hold to Fart</span>
+    </div>
+
+    <div id="touch-controls" hidden>
+      <div id="joystick-zone" aria-label="Movement and orientation joystick">
+        <div id="joystick-base">
+          <div id="joystick-knob"></div>
+        </div>
+      </div>
+
+      <div id="action-buttons">
+        <button id="btn-fart" class="touch-btn touch-btn-fart" type="button">
+          <span id="fart-btn-fill"></span>
+          <span class="touch-btn-label">HOLD<br />TO FART</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="rotate-overlay" class="overlay" hidden>
+      <div class="card compact-card">
+        <h2>Rotate to Landscape</h2>
+        <p class="subtitle">Fart Together is designed for horizontal two-thumb raft play.</p>
+        <button id="dismiss-rotate-btn" type="button" class="secondary-btn">Continue Anyway</button>
+      </div>
+    </div>
+
+    <div id="join-overlay" class="overlay">
+      <form id="join-form" class="card" autocomplete="off">
+        <div class="card-header">
+          <div>
+            <h1>Fart Together</h1>
+            <p class="subtitle">3D Raft Co-op on Local Wi-Fi</p>
+          </div>
+          <button id="join-qr-btn" type="button" class="pill-btn pill-btn-accent">QR Code</button>
+        </div>
+
+        <label for="nickname-input" class="field-label">Nickname</label>
+        <input
+          id="nickname-input"
+          type="text"
+          maxlength="16"
+          placeholder="Enter your name"
+          enterkeyhint="go"
+        />
+        <p id="join-error" class="error-text" hidden></p>
+        <button id="join-button" type="submit">Join Raft</button>
+      </form>
+    </div>
+
+    <div id="qr-overlay" class="overlay" hidden>
+      <div class="card qr-card">
+        <div class="card-header">
+          <div>
+            <h2>Invite Friends on Wi-Fi</h2>
+            <p class="subtitle">Scan with phone camera or open LAN address</p>
+          </div>
+          <button id="close-qr-btn" type="button" class="pill-btn">Close</button>
+        </div>
+        <div id="qr-svg-container" aria-label="LAN Join QR Code"></div>
+        <div id="qr-url-list" class="url-list"></div>
+      </div>
+    </div>
+
+    <div id="disconnect-overlay" class="overlay" hidden>
+      <div class="card compact-card">
+        <h2 id="disconnect-title">Disconnected</h2>
+        <p id="disconnect-reason" class="subtitle">Lost connection to the host server.</p>
+        <button id="reconnect-button" type="button">Reconnect</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

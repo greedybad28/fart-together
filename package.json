@@ -1,0 +1,27 @@
+{
+  "name": "fart-together",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal LAN multiplayer prototype for Fart Together",
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "npm run build && node dist/src/server/index.js",
+    "serve": "node dist/src/server/index.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js"
+  },
+  "dependencies": {
+    "@types/three": "^0.187.0",
+    "qrcode": "^1.5.4",
+    "three": "^0.187.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/ws": "^8.5.14",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}
