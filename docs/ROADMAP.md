@@ -1,22 +1,15 @@
 # Implementation Roadmap — Fart Together
 
-## Milestone 1: 3D Dynamic-Zone LAN Prototype (Completed)
+## Completed Milestones
 
-- Single-command (`npm start`) single-port HTTP + WebSocket LAN host with terminal & browser QR codes.
-- Dynamic circular raft divided into `360° / N` colored sectors for 2–8 players with strict boundary enforcement.
-- Server-authoritative 60 Hz rigid-body raft physics: directional fart thrust opposite emission, `r x F` torque, linear/angular acceleration, momentum, opposing force cancellation, simplified buoyancy, water drag, and angular damping.
-- Client-side prediction, server reconciliation, raft/remote interpolation, and `sessionId`-based sector preservation across temporary disconnects.
-- Mobile-first landscape UI with virtual joystick, large hold-to-fart button, individual gas meter, player color/zone badge, safe areas, and auto-reconnect.
-- Fully 3D Three.js chase camera, procedural cartoon animal characters, green fart particles, water wakes/splashes, and buoy race course.
+- **Baseline LAN Prototype**: Single-port Node + `ws` host (`0.0.0.0:3000`), terminal & SVG QR joining, fixed 60 Hz simulation, CSP/reconciliation/interpolation, and multi-touch controls.
+- **Boat Redesign**: Circular 3D wooden boat (`boatMesh.ts`) with curved lathe hull, raised gunwale rim, plank floor, perimeter posts/lanterns, dynamic `360° / N` colored sectors, and matching collider bounds.
+- **Sustained Fart & Camera Upgrade**: 3x continuous fart duration (~8.3s), gradual gas regen without cooldown lockouts, richer `InstancedMesh` green fart plumes, wider elevated chase camera (`21.5 m` distance, `15.2 m` height, `58°` FOV) with velocity look-ahead and live playtest tuning.
+- **Reusable Moving Obstacles & 4 Playable Maps**: Authoritative obstacle physics (`rotating_bar`, `moving_box`, `swinging_pendulum`, `drifting_circle`, `timed_gate`, `current_zone`, `whirlpool`, `static_box/circle`) across **Tropical Trouble**, **Waterpark Chaos**, **Frozen Farts**, and **Pirate Panic**.
+- **Lobby Map Selection & Race Progression**: Host map selection with live previews/difficulty tags, sequential checkpoints, race progress bar & timer, map restart, and lobby return.
 
-## Milestone 2: Cooperative Raft Obstacles & Audio
+## Next Milestones
 
-- Moving sea hazards (whirlpools, floating logs, wind currents, bumper buoys) simulated authoritatively on the server.
-- Multi-checkpoint slalom courses and team scoreboards.
-- Mobile-safe Web Audio API procedural fart & splash sound effects unlocked on first touch.
-
-## Milestone 3: Party Modes & Custom Polish
-
-- Game modes: Time Trial, Relay Checkpoints, King of the Whirlpool.
-- Optional celebratory podium screen and quick rematch voting.
-- Automated mobile browser telemetry & packet-loss stress suite.
+1. **Mobile Web Audio**: Procedural fart, splash, gate, and finish SFX unlocked on first touch gesture.
+2. **Party Standings & Best Times**: Local session best race times per map and quick rematch voting.
+3. **Additional Maps & Hazards**: Wind gusts, whirlpool chains, and cooperative switch-gates.
