@@ -27,6 +27,7 @@ import {
   stepPlayerInSector,
   stepRaftPhysics
 } from '../shared/simulation.js';
+import { sampleRiverCorridors } from '../shared/river.js';
 
 interface PlayerSlot {
   id: number;
@@ -158,9 +159,12 @@ export class GameServer {
   }
 
   private computeRaceProgress(map: GameMapDef): number {
-    const span = Math.max(1, map.startZ - map.finishZ);
-    const raw = (map.startZ - this.raft.z) / span;
-    return Math.max(0, Math.min(1, raw));
+    return sampleRiverCorridors(
+      this.raft.x,
+      this.raft.z,
+      map.waypoints,
+      map.shortcutWaypoints
+    ).progress;
   }
 
   private scheduleLoop(): void {
@@ -261,8 +265,8 @@ export class GameServer {
         }
       }
 
-      const distToFinish = Math.hypot(this.raft.x, this.raft.z - map.finishZ);
-      if (distToFinish <= map.finishRadius + RAFT.radius * 0.35 && this.raft.z <= map.finishZ + 2) {
+      const distToFinish = Math.hypot(this.raft.x - map.finishX, this.raft.z - map.finishZ);
+      if (distToFinish <= map.finishRadius + RAFT.radius * 0.35 && this.raft.z <= map.finishZ + 3) {
         this.checkpointIndex = map.checkpoints.length;
         this.finishTimeMs = nowMs - this.matchStartTimeMs;
         this.phase = 'finished';

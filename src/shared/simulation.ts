@@ -2,6 +2,7 @@ import { PLAYER_PHYSICS, RAFT } from './constants.js';
 import type { GameMapDef } from './maps.js';
 import { computeObstacleForces, resolveObstacleCollisions } from './obstacles.js';
 import type { InputState, PlayerSimState, RaftState } from './protocol.js';
+import { applyRiverBankContainment, sampleRiverCorridors } from './river.js';
 
 export interface SectorBounds {
   index: number;
@@ -69,6 +70,7 @@ export function createInitialRaftState(): RaftState {
     y: 0,
     z: 0,
     vx: 0,
+    vy: 0,
     vz: 0,
     angle: 0,
     omega: 0,
@@ -215,11 +217,6 @@ export function stepPlayerInSector(
   };
 }
 
-/**
- * Rigid-body circular boat integration with player fart thrust, torque (r x F),
- * environmental currents/whirlpools, map-specific water drag, obstacle collisions,
- * and simplified buoyancy.
- */
 export function stepRaftPhysics(
   prev: RaftState,
   players: readonly RaftForceSample[],
@@ -246,8 +243,18 @@ export function stepRaftPhysics(
     totalTorqueY += offset.z * fx - offset.x * fz;
   }
 
-  if (mapDef) {
-    const env = computeObstacleForces(prev, mapDef.obstacles);
+  const riverSample = mapDef
+    ? sampleRiverCorridors(prev.x, prev.z, mapDef.waypoints, mapDef.shortcutWaypoints)
+    : null;
+
+  const waterY = riverSample ? riverSample.waterY : 0;
+  if (riverSample) {
+    totalForceX += riverSample.slopeForceX;
+    totalForceZ += riverSample.slopeForceZ;
+  }
+
+  const env = mapDef ? computeObstacleForces(prev, mapDef.obstacles, waterY) : null;
+  if (env) {
     totalForceX += env.forceX;
     totalForceZ += env.forceZ;
     totalTorqueY += env.torqueY;
@@ -263,13 +270,28 @@ export function stepRaftPhysics(
   const ax = (totalForceX + dragX) / RAFT.mass;
   const az = (totalForceZ + dragZ) / RAFT.mass;
 
-  let vx = prev.vx + ax * dt;
-  let vz = prev.vz + az * dt;
+  let vx = prev.vx + ax * dt + (env?.rampBoostX ?? 0);
+  let vz = prev.vz + az * dt + (env?.rampBoostZ ?? 0);
 
   let x = prev.x + vx * dt;
   let z = prev.z + vz * dt;
 
-  // Keep boat inside start/finish river bounds when map is active
+  // Vertical ramp jump, waterfall airtime, and buoyancy bob
+  const time = prev.time + dt;
+  const bobOffset = Math.sin(time * 2.2) * 0.06 + Math.cos(x * 0.2 + z * 0.15 + time * 1.6) * 0.03;
+  const targetSurfaceY = waterY + (env?.rampHeightOffset ?? 0) + bobOffset;
+
+  let vy = prev.vy - RAFT.gravityY * dt;
+  let y = prev.y + vy * dt;
+
+  if (env && env.rampLaunchVy > 0) {
+    vy = env.rampLaunchVy;
+    y = Math.max(y, targetSurfaceY + 0.05);
+  } else if (y <= targetSurfaceY) {
+    y = targetSurfaceY;
+    vy = Math.max(0, (targetSurfaceY - prev.y) * 0.25);
+  }
+
   if (mapDef) {
     if (z > mapDef.startZ + 12) {
       z = mapDef.startZ + 12;
@@ -302,13 +324,11 @@ export function stepRaftPhysics(
   const omega = prev.omega + alpha * dt;
   const angle = normalizeAngle(prev.angle + omega * dt);
 
-  const time = prev.time + dt;
-  const y = Math.sin(time * 2.2) * 0.08 + Math.cos(x * 0.2 + z * 0.15 + time * 1.6) * 0.04;
-
   const localAccel = worldToRaftLocal(ax, az, angle);
-  const targetTiltX = Math.max(-0.09, Math.min(0.09, localAccel.z * 0.008));
-  const targetTiltZ = Math.max(-0.09, Math.min(0.09, -localAccel.x * 0.008));
-  const tiltLerp = Math.min(1, 6 * dt);
+  const rampPitch = env && env.rampHeightOffset > 0.05 ? 0.14 : 0;
+  const targetTiltX = Math.max(-0.18, Math.min(0.18, localAccel.z * 0.008 + rampPitch));
+  const targetTiltZ = Math.max(-0.12, Math.min(0.12, -localAccel.x * 0.008));
+  const tiltLerp = Math.min(1, 7 * dt);
   const tiltX = prev.tiltX + (targetTiltX - prev.tiltX) * tiltLerp;
   const tiltZ = prev.tiltZ + (targetTiltZ - prev.tiltZ) * tiltLerp;
 
@@ -317,6 +337,7 @@ export function stepRaftPhysics(
     y,
     z,
     vx,
+    vy,
     vz,
     angle,
     omega,
@@ -326,7 +347,9 @@ export function stepRaftPhysics(
   };
 
   if (mapDef) {
-    next = resolveObstacleCollisions(next, mapDef.obstacles, mapDef.riverHalfWidth);
+    const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
+    next = applyRiverBankContainment(next, updatedSample);
+    next = resolveObstacleCollisions(next, mapDef.obstacles, updatedSample.waterY);
   }
 
   return next;

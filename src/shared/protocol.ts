@@ -20,6 +20,7 @@ export interface RaftState {
   y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   angle: number;
   omega: number;
@@ -160,9 +161,8 @@ function clampAxis(v: number): number {
 }
 
 const VALID_MAP_IDS: ReadonlySet<string> = new Set([
-  'tropical_trouble',
-  'waterpark_chaos',
-  'frozen_farts',
+  'jungle_expedition',
+  'waterpark_mayhem',
   'pirate_panic'
 ]);
 

@@ -5,30 +5,34 @@ export const MAX_PLAYERS = 8;
 export const DEFAULT_PORT = 3000;
 export const WS_PATH = '/ws';
 
+export const BOAT_RADIUS = 3.2;
+
 export const RAFT = {
-  radius: 5.4,
-  thickness: 0.55,
-  playerMaxRadius: 4.7,
-  playerColliderRadius: 0.36,
-  mass: 16,
+  radius: BOAT_RADIUS,
+  thickness: 0.42,
+  playerMaxRadius: BOAT_RADIUS * 0.85,
+  playerColliderRadius: 0.22,
+  characterScale: 0.62,
+  mass: 12,
   // Solid disk moment of inertia: 0.5 * M * R^2
-  inertia: 0.5 * 16 * 5.4 * 5.4,
-  waterLinearDrag: 14,
-  waterQuadDrag: 1.8,
-  waterAngularDrag: 220,
-  waterQuadAngularDrag: 65,
-  arenaLimit: 240
+  inertia: 0.5 * 12 * BOAT_RADIUS * BOAT_RADIUS,
+  waterLinearDrag: 10.5,
+  waterQuadDrag: 1.35,
+  waterAngularDrag: 82,
+  waterQuadAngularDrag: 26,
+  gravityY: 28,
+  arenaLimit: 1200
 } as const;
 
 export const PLAYER_PHYSICS = {
-  moveSpeed: 5.4,
+  moveSpeed: 3.8,
   turnSpeed: 12,
   maxGas: 100,
-  // ~8.3s continuous fart (3x longer than previous 2.78s), zero long cooldowns
-  fartCostPerSecond: 12,
-  fartMinGasToStart: 4,
-  fartThrustForce: 200,
-  gasRegenIdle: 22
+  // ~12.0s continuous fart propulsion, ~6.0s full regeneration
+  fartCostPerSecond: 100 / 12,
+  fartMinGasToStart: 3,
+  fartThrustForce: 155,
+  gasRegenIdle: 100 / 6
 } as const;
 
 export interface CameraConfig {
@@ -36,13 +40,15 @@ export interface CameraConfig {
   height: number;
   fov: number;
   lookAheadFactor: number;
+  forwardTargetOffset: number;
 }
 
 export const CAMERA_DEFAULTS: CameraConfig = {
-  distance: 21.5,
-  height: 15.2,
-  fov: 58,
-  lookAheadFactor: 0.48
+  distance: 25.0,
+  height: 18.8,
+  fov: 60,
+  lookAheadFactor: 0.68,
+  forwardTargetOffset: 11.5
 };
 
 export interface AnimalTheme {
