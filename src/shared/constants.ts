@@ -8,7 +8,7 @@ export const WS_PATH = '/ws';
 export const RAFT = {
   radius: 5.4,
   thickness: 0.55,
-  playerMaxRadius: 4.8,
+  playerMaxRadius: 4.7,
   playerColliderRadius: 0.36,
   mass: 16,
   // Solid disk moment of inertia: 0.5 * M * R^2
@@ -17,24 +17,33 @@ export const RAFT = {
   waterQuadDrag: 1.8,
   waterAngularDrag: 220,
   waterQuadAngularDrag: 65,
-  arenaLimit: 110
+  arenaLimit: 240
 } as const;
 
 export const PLAYER_PHYSICS = {
-  moveSpeed: 5.2,
+  moveSpeed: 5.4,
   turnSpeed: 12,
   maxGas: 100,
-  fartCostPerSecond: 36,
-  fartMinGasToStart: 8,
-  fartThrustForce: 195,
-  gasRegenIdle: 28
+  // ~8.3s continuous fart (3x longer than previous 2.78s), zero long cooldowns
+  fartCostPerSecond: 12,
+  fartMinGasToStart: 4,
+  fartThrustForce: 200,
+  gasRegenIdle: 22
 } as const;
 
-export const COURSE = {
-  startZ: 0,
-  finishZ: -72,
-  finishRadius: 7.5
-} as const;
+export interface CameraConfig {
+  distance: number;
+  height: number;
+  fov: number;
+  lookAheadFactor: number;
+}
+
+export const CAMERA_DEFAULTS: CameraConfig = {
+  distance: 21.5,
+  height: 15.2,
+  fov: 58,
+  lookAheadFactor: 0.48
+};
 
 export interface AnimalTheme {
   species: 'pig' | 'duck' | 'frog' | 'fox' | 'bunny' | 'bear' | 'cat' | 'panda';
