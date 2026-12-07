@@ -14,72 +14,74 @@
   <body>
     <canvas id="game-canvas"></canvas>
 
-    <header id="top-bar">
-      <div id="hud" aria-live="polite">
-        <div class="hud-item zone-pill">
-          <span id="hud-color-dot" class="color-dot"></span>
-          <span id="hud-zone" class="hud-value">Zone --</span>
-        </div>
-        <div class="hud-item gas-pill">
-          <span class="hud-label">GAS</span>
-          <div class="gas-track">
-            <div id="hud-gas-fill" class="gas-fill"></div>
+    <div id="top-chrome">
+      <header id="top-bar">
+        <div id="hud" aria-live="polite">
+          <div class="hud-item zone-pill">
+            <span id="hud-color-dot" class="color-dot"></span>
+            <span id="hud-zone" class="hud-value">Zone --</span>
+          </div>
+          <div class="hud-item gas-pill">
+            <span class="hud-label">GAS</span>
+            <div class="gas-track">
+              <div id="hud-gas-fill" class="gas-fill"></div>
+            </div>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">FPS</span>
+            <span id="hud-fps" class="hud-value">--</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">PING</span>
+            <span id="hud-ping" class="hud-value">-- ms</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">PLAYERS</span>
+            <span id="hud-players" class="hud-value">0 / 8</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">SERVER</span>
+            <span id="hud-tickrate" class="hud-value">-- Hz</span>
           </div>
         </div>
-        <div class="hud-item">
-          <span class="hud-label">FPS</span>
-          <span id="hud-fps" class="hud-value">--</span>
+
+        <div id="top-actions">
+          <button id="maps-btn" class="pill-btn pill-btn-accent" type="button" hidden>
+            Maps
+          </button>
+          <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
+            Start Race
+          </button>
+          <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
+          <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
+          <button id="camera-btn" class="pill-btn" type="button">Cam</button>
+          <button id="toggle-touch-btn" class="pill-btn" type="button" title="Toggle touch controls">
+            Touch UI
+          </button>
+          <button id="open-qr-btn" class="pill-btn pill-btn-accent" type="button">
+            Invite QR
+          </button>
         </div>
-        <div class="hud-item">
-          <span class="hud-label">PING</span>
-          <span id="hud-ping" class="hud-value">-- ms</span>
+      </header>
+
+      <div id="race-bar" hidden>
+        <span id="race-map-name" class="race-title">Tropical Trouble</span>
+        <span id="race-cp" class="race-stat">CP 0/3</span>
+        <div class="race-track">
+          <div id="race-progress-fill" class="race-fill"></div>
         </div>
-        <div class="hud-item">
-          <span class="hud-label">PLAYERS</span>
-          <span id="hud-players" class="hud-value">0 / 8</span>
-        </div>
-        <div class="hud-item">
-          <span class="hud-label">SERVER</span>
-          <span id="hud-tickrate" class="hud-value">-- Hz</span>
-        </div>
+        <span id="race-pct" class="race-stat">0%</span>
+        <span id="race-timer" class="race-stat">0.0s</span>
       </div>
 
-      <div id="top-actions">
-        <button id="maps-btn" class="pill-btn pill-btn-accent" type="button" hidden>
-          Maps
-        </button>
-        <button id="match-action-btn" class="pill-btn pill-btn-green" type="button" hidden>
-          Start Race
-        </button>
-        <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
-        <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
-        <button id="camera-btn" class="pill-btn" type="button">Cam</button>
-        <button id="toggle-touch-btn" class="pill-btn" type="button" title="Toggle touch controls">
-          Touch UI
-        </button>
-        <button id="open-qr-btn" class="pill-btn pill-btn-accent" type="button">
-          Invite QR
-        </button>
+      <div id="lobby-map-strip" hidden>
+        <div class="lobby-strip-header">
+          <span id="lobby-selected-title" class="race-title">Tropical Trouble</span>
+          <span id="lobby-selected-diff" class="diff-badge">Easy</span>
+          <span id="lobby-host-note" class="lobby-note"></span>
+        </div>
+        <div id="lobby-map-cards" class="map-cards-row"></div>
       </div>
-    </header>
-
-    <div id="race-bar" hidden>
-      <span id="race-map-name" class="race-title">Tropical Trouble</span>
-      <span id="race-cp" class="race-stat">CP 0/3</span>
-      <div class="race-track">
-        <div id="race-progress-fill" class="race-fill"></div>
-      </div>
-      <span id="race-pct" class="race-stat">0%</span>
-      <span id="race-timer" class="race-stat">0.0s</span>
-    </div>
-
-    <div id="lobby-map-strip" hidden>
-      <div class="lobby-strip-header">
-        <span id="lobby-selected-title" class="race-title">Tropical Trouble</span>
-        <span id="lobby-selected-diff" class="diff-badge">Easy</span>
-        <span id="lobby-host-note" class="lobby-note"></span>
-      </div>
-      <div id="lobby-map-cards" class="map-cards-row"></div>
     </div>
 
     <div id="controls-hint">
