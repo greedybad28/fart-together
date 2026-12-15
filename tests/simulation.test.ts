@@ -4,20 +4,28 @@ import { LocalPredictor } from '../src/client/prediction.js';
 import {
   BUOY_RING_RADIUS,
   COMBINED_BUOY_RADIUS,
+  EFFECTIVE_BUOY_DIAMETER,
   FIXED_DT,
   PLAYER_PHYSICS,
   RAFT
 } from '../src/shared/constants.js';
 import { GAME_MAPS, getMapById } from '../src/shared/maps.js';
+import { validateMap } from '../src/shared/mapValidator.js';
 import {
   computeObstacleForces,
+  evaluateBouncingBumper,
+  evaluateDriftingCircle,
   evaluateFallingRock,
+  evaluateMine,
+  evaluateMovingBox,
   evaluateRotatingBar,
+  evaluateSwingingPendulum,
   evaluateTimedGate,
+  isDangerousObstacle,
   resolveObstacleCollisions
 } from '../src/shared/obstacles.js';
 import { type PlayerNetState } from '../src/shared/protocol.js';
-import { computePolylineLength } from '../src/shared/river.js';
+import { computePolylineLength, sampleRiverCorridors } from '../src/shared/river.js';
 import {
   clampAngleToArc,
   createInitialRaftState,
@@ -314,4 +322,203 @@ test('damaging mine and high-speed obstacle hits report hitDamage and impactPoin
   const outcome = stepRaftPhysicsDetailed(hitState, [], FIXED_DT, map);
   assert.equal(outcome.hitDamage, true);
   assert.ok(outcome.impactPoint !== null);
+});
+
+test('Cliffhanger passes automated map validation with zero impossible obstacles or narrow passages', () => {
+  const map = getMapById('cliffhanger');
+  const report = validateMap(map);
+
+  assert.equal(
+    report.valid,
+    true,
+    `Cliffhanger map validation failed:\n${report.issues.map((i) => `- [${i.severity}] ${i.message}`).join('\n')}`
+  );
+  assert.equal(report.issues.length, 0, `Expected 0 issues, got: ${JSON.stringify(report.issues)}`);
+  assert.ok(EFFECTIVE_BUOY_DIAMETER > 6.5);
+  for (const obsReport of report.obstacleClearances) {
+    assert.ok(
+      obsReport.bestPassableWidth >= 1.35 * EFFECTIVE_BUOY_DIAMETER,
+      `Obstacle ${obsReport.id} max clearance ${obsReport.bestPassableWidth}m < 1.35x effective diameter`
+    );
+  }
+});
+
+test('ordinary cliffs, boulders, and river boundaries never consume shared lives', () => {
+  const map = getMapById('cliffhanger');
+  const rock = map.obstacles.find((o) => o.type === 'static_circle' && !isDangerousObstacle(o));
+  assert.ok(rock && rock.type === 'static_circle');
+
+  const hitRock = {
+    ...createInitialRaftState(),
+    x: rock.x,
+    y: rock.y ?? 18,
+    z: rock.z + RAFT.radius + rock.radius - 0.35,
+    vz: -8
+  };
+  const rockOutcome = stepRaftPhysicsDetailed(hitRock, [], FIXED_DT, map);
+  assert.equal(rockOutcome.hitDamage, false);
+
+  const hitBank = {
+    ...createInitialRaftState(),
+    x: 11.2,
+    y: 18,
+    z: -10,
+    vx: 10
+  };
+  const bankOutcome = stepRaftPhysicsDetailed(hitBank, [], FIXED_DT, map);
+  assert.equal(bankOutcome.hitDamage, false);
+  assert.ok(bankOutcome.raft.x < 11.2);
+});
+
+test('physics-based full traversal across Cliffhanger succeeds for 2, 3, and 8 players', () => {
+  const map = getMapById('cliffhanger');
+
+  for (const playerCount of [2, 3, 8]) {
+    let raft = {
+      ...createInitialRaftState(),
+      x: map.waypoints[0].x,
+      y: map.waypoints[0].y,
+      z: map.startZ
+    };
+    const swimmers = Array.from({ length: playerCount }, (_, idx) =>
+      createPlayerSpawnInSector(idx, playerCount)
+    );
+    const hitCheckpoints = new Set<string>();
+    let targetWpIndex = 1;
+    let finished = false;
+
+    const maxTicks = Math.round(380 / FIXED_DT);
+    for (let tick = 0; tick < maxTicks; tick++) {
+      // Advance waypoint target once buoy passes within 8m or downstream of waypoint
+      while (
+        targetWpIndex < map.waypoints.length - 1 &&
+        (raft.z <= map.waypoints[targetWpIndex].z + 5 ||
+          Math.hypot(raft.x - map.waypoints[targetWpIndex].x, raft.z - map.waypoints[targetWpIndex].z) < 7)
+      ) {
+        targetWpIndex++;
+      }
+
+      const wp = map.waypoints[targetWpIndex];
+      const lookRiver = sampleRiverCorridors(raft.x, raft.z - 8, map.waypoints, map.shortcutWaypoints);
+      let steerX = wp.x - raft.x + (lookRiver.centerX - raft.x) * 0.45;
+      let steerZ = wp.z - raft.z;
+
+      // Steer around upcoming solid obstacles inside next 16m toward wider river gap
+      for (const obs of map.obstacles) {
+        let ox = 0;
+        let oz = 0;
+        let r = 0;
+        if (obs.type === 'static_circle') {
+          ox = obs.x;
+          oz = obs.z;
+          r = obs.radius;
+        } else if (obs.type === 'moving_box') {
+          const b = evaluateMovingBox(obs, raft.time);
+          ox = b.x;
+          oz = b.z;
+          r = b.width * 0.5;
+        } else if (obs.type === 'rotating_bar') {
+          const b = evaluateRotatingBar(obs, raft.time);
+          ox = b.x;
+          oz = b.z;
+          r = b.width * 0.45;
+        } else if (obs.type === 'swinging_pendulum') {
+          const c = evaluateSwingingPendulum(obs, raft.time);
+          ox = c.x;
+          oz = c.z;
+          r = c.radius;
+        } else if (obs.type === 'drifting_circle') {
+          const c = evaluateDriftingCircle(obs, raft.time);
+          ox = c.x;
+          oz = c.z;
+          r = c.radius;
+        } else if (obs.type === 'mine') {
+          const c = evaluateMine(obs, raft.time);
+          ox = c.x;
+          oz = c.z;
+          r = c.radius;
+        } else if (obs.type === 'bouncing_bumper') {
+          const c = evaluateBouncingBumper(obs, raft.time);
+          ox = c.x;
+          oz = c.z;
+          r = c.radius;
+        } else if (obs.type === 'falling_rock') {
+          const c = evaluateFallingRock(obs, raft.time);
+          ox = c.x;
+          oz = c.z;
+          r = c.radius;
+        } else {
+          continue;
+        }
+
+        const dz = oz - raft.z;
+        const dx = ox - raft.x;
+        if (dz <= 4 && dz >= -18 && r > 0) {
+          const avoidDist = r + RAFT.radius + 1.8;
+          if (Math.abs(dx) < avoidDist) {
+            const obsRiver = sampleRiverCorridors(ox, oz, map.waypoints, map.shortcutWaypoints);
+            const leftGap = ox - r - (obsRiver.centerX - obsRiver.halfWidth);
+            const rightGap = obsRiver.centerX + obsRiver.halfWidth - (ox + r);
+            const pushSide = rightGap >= leftGap ? 1 : -1;
+            steerX += pushSide * 26;
+          }
+        }
+      }
+
+      const steerLen = Math.hypot(steerX, steerZ) || 1;
+      const desiredDirX = steerX / steerLen;
+      const desiredDirZ = steerZ / steerLen;
+
+      // Command each swimmer cleanly inside its assigned perimeter arc
+      for (let i = 0; i < swimmers.length; i++) {
+        const worldPosAngle = swimmers[i].arcAngle - raft.angle;
+        const thrustDirX = Math.cos(worldPosAngle + Math.PI);
+        const thrustDirZ = Math.sin(worldPosAngle + Math.PI);
+        const align = thrustDirX * desiredDirX + thrustDirZ * desiredDirZ;
+
+        // Swimmer whose thrust aligns with desired course direction farts; others conserve gas
+        const tangentX = -Math.sin(swimmers[i].arcAngle);
+        const tangentZ = Math.cos(swimmers[i].arcAngle);
+        const desiredAngle = Math.atan2(desiredDirZ, desiredDirX) + Math.PI + raft.angle;
+        const deltaAngle = normalizeAngle(desiredAngle - swimmers[i].arcAngle);
+        const moveScale = Math.max(-1, Math.min(1, deltaAngle * 2.5));
+
+        swimmers[i] = stepPlayerInSector(
+          swimmers[i],
+          {
+            moveX: tangentX * moveScale,
+            moveZ: tangentZ * moveScale,
+            fart: align > 0.25 && swimmers[i].gas > 8
+          },
+          i,
+          playerCount,
+          FIXED_DT
+        );
+      }
+
+      const outcome = stepRaftPhysicsDetailed(raft, swimmers, FIXED_DT, map);
+      raft = outcome.raft;
+
+      for (const cp of map.checkpoints) {
+        if (Math.hypot(raft.x - cp.x, raft.z - cp.z) <= cp.radius + RAFT.radius * 0.85) {
+          hitCheckpoints.add(cp.id);
+        }
+      }
+
+      if (raft.z <= map.finishZ + map.finishRadius * 0.5) {
+        finished = true;
+        break;
+      }
+    }
+
+    assert.equal(
+      finished,
+      true,
+      `Traversal failed to reach Cliffhanger finish for ${playerCount} players (stuck at x=${raft.x.toFixed(1)}, z=${raft.z.toFixed(1)})`
+    );
+    assert.ok(
+      hitCheckpoints.size >= map.checkpoints.length - 1,
+      `Expected >= ${map.checkpoints.length - 1} checkpoints hit for ${playerCount} players, hit ${hitCheckpoints.size}: ${[...hitCheckpoints].join(', ')}`
+    );
+  }
 });

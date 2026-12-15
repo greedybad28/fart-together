@@ -1,6 +1,7 @@
 import {
   AccessoryId,
   AnimalSpecies,
+  BUOY_SKINS,
   BuoySkinId,
   PLAYER_COLOR_PALETTE
 } from './constants.js';
@@ -276,13 +277,7 @@ const VALID_ACCESSORIES: ReadonlySet<string> = new Set([
   'propeller'
 ]);
 
-const VALID_SKINS: ReadonlySet<string> = new Set([
-  'classic',
-  'flamingo',
-  'donut',
-  'hazard',
-  'pirate_wheel'
-]);
+const VALID_SKINS: ReadonlySet<string> = new Set(BUOY_SKINS.map((s) => s.id));
 
 const VALID_COLORS: ReadonlySet<string> = new Set(PLAYER_COLOR_PALETTE);
 

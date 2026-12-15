@@ -4,6 +4,7 @@ import { AccessoryId, RAFT } from '../shared/constants.js';
 export interface AnimalRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  labelAnchor: THREE.Object3D;
   leftFoot: THREE.Mesh;
   rightFoot: THREE.Mesh;
   rippleMesh: THREE.Mesh;
@@ -15,19 +16,19 @@ export interface AnimalRig {
 }
 
 const SHARED_GEO = {
-  body: new THREE.CapsuleGeometry(0.32, 0.44, 5, 10),
-  head: new THREE.SphereGeometry(0.27, 12, 10),
-  eyeWhite: new THREE.SphereGeometry(0.06, 7, 7),
-  eyePupil: new THREE.SphereGeometry(0.032, 7, 7),
-  snout: new THREE.SphereGeometry(0.11, 8, 7),
-  beak: new THREE.ConeGeometry(0.1, 0.2, 7),
-  earRound: new THREE.SphereGeometry(0.09, 7, 7),
-  earLong: new THREE.CapsuleGeometry(0.055, 0.2, 4, 7),
-  earPointy: new THREE.ConeGeometry(0.08, 0.2, 6),
-  hand: new THREE.SphereGeometry(0.1, 7, 7),
-  foot: new THREE.SphereGeometry(0.12, 7, 7),
-  tail: new THREE.SphereGeometry(0.08, 7, 7),
-  ripple: new THREE.RingGeometry(0.32, 0.52, 16)
+  body: new THREE.CapsuleGeometry(0.35, 0.48, 5, 10),
+  head: new THREE.SphereGeometry(0.34, 12, 10),
+  eyeWhite: new THREE.SphereGeometry(0.08, 7, 7),
+  eyePupil: new THREE.SphereGeometry(0.044, 7, 7),
+  snout: new THREE.SphereGeometry(0.14, 8, 7),
+  beak: new THREE.ConeGeometry(0.13, 0.26, 7),
+  earRound: new THREE.SphereGeometry(0.115, 7, 7),
+  earLong: new THREE.CapsuleGeometry(0.07, 0.26, 4, 7),
+  earPointy: new THREE.ConeGeometry(0.1, 0.25, 6),
+  hand: new THREE.SphereGeometry(0.125, 7, 7),
+  foot: new THREE.SphereGeometry(0.15, 7, 7),
+  tail: new THREE.SphereGeometry(0.105, 7, 7),
+  ripple: new THREE.RingGeometry(0.34, 0.56, 16)
 };
 SHARED_GEO.ripple.rotateX(-Math.PI / 2);
 
@@ -181,14 +182,21 @@ export function createAnimalRig(
     transparent: true,
     depthTest: false
   });
+  const labelAnchor = new THREE.Object3D();
+  labelAnchor.position.set(-0.35, 1.1, 0);
+  root.add(labelAnchor);
+
   const labelSprite = new THREE.Sprite(spriteMat);
   labelSprite.position.set(-0.35, 1.08, 0);
   labelSprite.scale.set(1.55, 0.48, 1);
+  // Crisp HTML screen-space labels replace distance-shrinking 3D sprites
+  labelSprite.visible = false;
   root.add(labelSprite);
 
   const rig: AnimalRig = {
     root,
     bodyPivot,
+    labelAnchor,
     leftFoot,
     rightFoot,
     rippleMesh,
@@ -261,22 +269,31 @@ export function animateAnimalRig(
   timeSec: number,
   moveSpeedNorm: number,
   isFarting: boolean,
-  connected: boolean
+  connected: boolean,
+  isShocked = false
 ): void {
   rig.bodyPivot.visible = connected || Math.floor(timeSec * 4) % 2 === 0;
 
-  const kickSpeed = isFarting ? 22 : moveSpeedNorm > 0.08 ? 14 : 5.5;
-  const kickAmp = isFarting ? 0.14 : moveSpeedNorm > 0.08 ? 0.11 : 0.045;
+  const kickSpeed = isShocked ? 32 : isFarting ? 26 : moveSpeedNorm > 0.08 ? 16 : 6.2;
+  const kickAmp = isShocked ? 0.24 : isFarting ? 0.2 : moveSpeedNorm > 0.08 ? 0.14 : 0.06;
   const kick = Math.sin(timeSec * kickSpeed) * kickAmp;
 
   rig.leftFoot.position.y = -0.05 + kick;
   rig.rightFoot.position.y = -0.05 - kick;
 
-  rig.bodyPivot.position.y = Math.sin(timeSec * 3.5) * 0.02;
-  rig.bodyPivot.rotation.x = isFarting
-    ? Math.sin(timeSec * 28) * 0.08
-    : Math.sin(timeSec * 4) * 0.04;
+  const hop = isShocked
+    ? Math.abs(Math.sin(timeSec * 24)) * 0.24
+    : isFarting
+      ? Math.sin(timeSec * 16) * 0.04
+      : Math.sin(timeSec * 3.8) * 0.03;
+  rig.bodyPivot.position.y = hop;
+  rig.bodyPivot.rotation.x = isShocked
+    ? Math.sin(timeSec * 30) * 0.22
+    : isFarting
+      ? Math.sin(timeSec * 28) * 0.14
+      : Math.sin(timeSec * 4.5) * 0.05;
+  rig.bodyPivot.rotation.z = isFarting ? -0.14 : isShocked ? Math.cos(timeSec * 24) * 0.18 : 0;
 
-  const rippleScale = 1 + Math.sin(timeSec * (isFarting ? 12 : 4)) * 0.14;
+  const rippleScale = 1 + Math.sin(timeSec * (isFarting ? 14 : 4.5)) * 0.18;
   rig.rippleMesh.scale.setScalar(rippleScale);
 }

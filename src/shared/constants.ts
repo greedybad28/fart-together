@@ -13,20 +13,23 @@ export const HOST_MIGRATION_GRACE_MS = 5000;
 
 // Hollow floating ring / buoy dimensions (configurable for balancing)
 export const BUOY_RING_RADIUS = 2.05;
-export const BUOY_TUBE_RADIUS = 0.42;
-export const BUOY_GRIP_RADIUS = BUOY_RING_RADIUS + BUOY_TUBE_RADIUS * 0.9; // ~2.43 m outer rim
+export const BUOY_TUBE_RADIUS = 0.44;
+export const BUOY_GRIP_RADIUS = BUOY_RING_RADIUS + BUOY_TUBE_RADIUS * 0.92; // ~2.45 m outer rim
 export const PLAYER_HANG_EXTENT = 0.92;
 
-// Combined collision radius of buoy + hanging outer players (~6.7 m total diameter)
+// Combined collision radius & effective diameter of buoy + hanging outer swimmers (~6.75 m total diameter)
 export const COMBINED_BUOY_RADIUS = BUOY_GRIP_RADIUS + PLAYER_HANG_EXTENT;
+export const EFFECTIVE_BUOY_RADIUS = COMBINED_BUOY_RADIUS;
+export const EFFECTIVE_BUOY_DIAMETER = EFFECTIVE_BUOY_RADIUS * 2;
 
 export const RAFT = {
   ringRadius: BUOY_RING_RADIUS,
   tubeRadius: BUOY_TUBE_RADIUS,
   gripRadius: BUOY_GRIP_RADIUS,
   radius: COMBINED_BUOY_RADIUS,
-  thickness: 0.42,
-  characterScale: 0.56,
+  effectiveDiameter: EFFECTIVE_BUOY_DIAMETER,
+  thickness: 0.44,
+  characterScale: 0.78,
   playerArcMarginRad: 0.14,
   mass: 12,
   inertia: 12 * BUOY_RING_RADIUS * BUOY_RING_RADIUS,
@@ -59,16 +62,16 @@ export interface CameraConfig {
 }
 
 export const CAMERA_DEFAULTS: CameraConfig = {
-  distance: 25.5,
-  height: 19.2,
-  fov: 60,
-  lookAheadFactor: 0.68,
-  forwardTargetOffset: 11.5
+  distance: 8.0,
+  height: 7.2,
+  fov: 48,
+  lookAheadFactor: 0.24,
+  forwardTargetOffset: 2.15
 };
 
 export type AnimalSpecies = 'pig' | 'duck' | 'frog' | 'fox' | 'bunny' | 'bear' | 'cat' | 'panda';
 export type AccessoryId = 'none' | 'sunglasses' | 'snorkel' | 'bandana' | 'propeller';
-export type BuoySkinId = 'classic' | 'flamingo' | 'donut' | 'hazard' | 'pirate_wheel';
+export type BuoySkinId = 'classic' | 'flamingo' | 'donut' | 'vada' | 'hazard' | 'pirate_wheel';
 
 export interface BuoySkinDef {
   id: BuoySkinId;
@@ -84,7 +87,7 @@ export const BUOY_SKINS: readonly BuoySkinDef[] = [
     name: 'Classic Lifebuoy',
     tagline: 'Bright white & rope trim',
     baseColor: '#f8fafc',
-    accentColor: '#fef08a'
+    accentColor: '#ef4444'
   },
   {
     id: 'flamingo',
@@ -96,9 +99,16 @@ export const BUOY_SKINS: readonly BuoySkinDef[] = [
   {
     id: 'donut',
     name: 'Sprinkle Donut',
-    tagline: 'Glazed & sugary',
+    tagline: 'Pink icing & sprinkles',
     baseColor: '#d97706',
-    accentColor: '#fbcfe8'
+    accentColor: '#f472b6'
+  },
+  {
+    id: 'vada',
+    name: 'Crispy Vada',
+    tagline: 'Golden fried medu vada!',
+    baseColor: '#b45309',
+    accentColor: '#fde68a'
   },
   {
     id: 'hazard',

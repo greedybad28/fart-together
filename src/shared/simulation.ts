@@ -360,7 +360,22 @@ export function stepRaftPhysicsDetailed(
   if (mapDef) {
     const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
     next = applyRiverBankContainment(next, updatedSample);
-    return resolveObstacleCollisionsDetailed(next, mapDef.obstacles, updatedSample.waterY);
+    const obstacleOutcome = resolveObstacleCollisionsDetailed(
+      next,
+      mapDef.obstacles,
+      updatedSample.waterY,
+      { x: updatedSample.centerX, z: updatedSample.centerZ }
+    );
+    const postSample = sampleRiverCorridors(
+      obstacleOutcome.raft.x,
+      obstacleOutcome.raft.z,
+      mapDef.waypoints,
+      mapDef.shortcutWaypoints
+    );
+    return {
+      ...obstacleOutcome,
+      raft: applyRiverBankContainment(obstacleOutcome.raft, postSample)
+    };
   }
 
   return { raft: next, hitDamage: false, impactPoint: null };

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { BuoySkinId, CAMERA_DEFAULTS, CameraConfig, RAFT } from '../shared/constants.js';
+import { BuoySkinId, CAMERA_DEFAULTS, CameraConfig, EFFECTIVE_BUOY_RADIUS, RAFT } from '../shared/constants.js';
 import { GameMapDef, getMapById } from '../shared/maps.js';
+import type { MapValidationReport } from '../shared/mapValidator.js';
 import type { RaftState } from '../shared/protocol.js';
+import { sampleRiverCorridors } from '../shared/river.js';
 import { raftLocalToWorld } from '../shared/simulation.js';
 import {
   AnimalRig,
@@ -9,9 +11,28 @@ import {
   createAnimalRig,
   updateAnimalLabel
 } from './animalMesh.js';
+import { DebugOverlayController } from './debugOverlay.js';
 import type { RenderablePlayer } from './interpolation.js';
 import { MapSceneHandle, createMapScene } from './mapScene.js';
 import { RingMeshHandle, createFloatingRingMesh } from './ringMesh.js';
+
+export interface ProjectedPlayerLabel {
+  id: number;
+  name: string;
+  color: string;
+  gas: number;
+  isLocal: boolean;
+  connected: boolean;
+  screenX: number;
+  screenY: number;
+}
+
+export interface BuoyScreenMetrics {
+  buoyWidthPct: number;
+  groupWidthPct: number;
+  buoyCenterXPct: number;
+  buoyCenterYPct: number;
+}
 
 interface ParticleItem {
   active: boolean;
@@ -42,9 +63,13 @@ export class BoatWorldRenderer {
   private readonly ringMesh: RingMeshHandle;
   private readonly wakeRingMesh: THREE.Mesh;
   private readonly oceanMesh: THREE.Mesh;
+  private readonly debugOverlay = new DebugOverlayController();
 
   private activeMapHandle: MapSceneHandle | null = null;
+  private activeMapDef: GameMapDef | null = null;
   private activeMapId = '';
+  private projectedLabels: ProjectedPlayerLabel[] = [];
+  private readonly tempVec = new THREE.Vector3();
 
   private readonly animalRigs = new Map<number, { key: string; rig: AnimalRig }>();
   private renderedSectorCount = -1;
@@ -99,6 +124,7 @@ export class BoatWorldRenderer {
     this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     this.oceanMesh.position.set(0, -18, -580);
     this.scene.add(this.oceanMesh);
+    this.scene.add(this.debugOverlay.group);
 
     // Compact hollow floating ring + perimeter hanging animals
     this.ringMesh = createFloatingRingMesh();
@@ -174,6 +200,49 @@ export class BoatWorldRenderer {
 
   getCameraYaw(): number {
     return this.cameraYaw;
+  }
+
+  setDebugMode(enabled: boolean): void {
+    this.debugOverlay.setEnabled(enabled);
+  }
+
+  isDebugMode(): boolean {
+    return this.debugOverlay.isEnabled();
+  }
+
+  getDebugReport(): MapValidationReport | null {
+    return this.debugOverlay.getValidationReport();
+  }
+
+  getProjectedLabels(): readonly ProjectedPlayerLabel[] {
+    return this.projectedLabels;
+  }
+
+  measureBuoyScreenMetrics(raft: RaftState): BuoyScreenMetrics {
+    const viewW = Math.max(1, window.innerWidth);
+    const viewH = Math.max(1, window.innerHeight);
+
+    const projectX = (wx: number, wy: number, wz: number): { x: number; y: number } => {
+      this.tempVec.set(wx, wy, wz).project(this.camera);
+      return {
+        x: (this.tempVec.x * 0.5 + 0.5) * viewW,
+        y: (-this.tempVec.y * 0.5 + 0.5) * viewH
+      };
+    };
+
+    const center = projectX(raft.x, raft.y, raft.z);
+    const buoyVisualR = RAFT.ringRadius + RAFT.tubeRadius * 1.12;
+    const buoyL = projectX(raft.x - buoyVisualR, raft.y, raft.z);
+    const buoyR = projectX(raft.x + buoyVisualR, raft.y, raft.z);
+    const groupL = projectX(raft.x - EFFECTIVE_BUOY_RADIUS, raft.y, raft.z);
+    const groupR = projectX(raft.x + EFFECTIVE_BUOY_RADIUS, raft.y, raft.z);
+
+    return {
+      buoyWidthPct: Number((((buoyR.x - buoyL.x) / viewW) * 100).toFixed(1)),
+      groupWidthPct: Number((((groupR.x - groupL.x) / viewW) * 100).toFixed(1)),
+      buoyCenterXPct: Number(((center.x / viewW) * 100).toFixed(1)),
+      buoyCenterYPct: Number(((center.y / viewH) * 100).toFixed(1))
+    };
   }
 
   reportFps(fps: number, dt: number): void {
@@ -262,10 +331,12 @@ export class BoatWorldRenderer {
     (this.wakeRingMesh.material as THREE.MeshBasicMaterial).opacity = 0.25 + wakeActivity * 0.45;
 
     this.activeMapHandle?.update(raft.time, checkpointIndex);
+    this.debugOverlay.update(raft, activeSwimmers);
 
-    this.syncPlayers(activeSwimmers, raft.time);
+    this.syncPlayers(activeSwimmers, raft.time, invulnerableMs > 0);
     this.updateParticles(raft, activeSwimmers, linearSpeed, spinSpeed, dt);
     this.updateChaseCamera(raft, dt);
+    this.updateProjectedLabels(activeSwimmers);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -280,16 +351,22 @@ export class BoatWorldRenderer {
     }
 
     const mapDef: GameMapDef = getMapById(mapId);
+    this.activeMapDef = mapDef;
     this.scene.background = new THREE.Color(mapDef.theme.skyColor);
-    this.scene.fog = new THREE.Fog(mapDef.theme.fogColor, 70, 240);
+    this.scene.fog = new THREE.Fog(mapDef.theme.fogColor, 65, 220);
     (this.oceanMesh.material as THREE.MeshLambertMaterial).color.set(mapDef.theme.waterColor);
     this.renderer.setClearColor(mapDef.theme.skyColor);
 
     this.activeMapHandle = createMapScene(mapDef);
     this.scene.add(this.activeMapHandle.group);
+    this.debugOverlay.syncMap(mapDef);
   }
 
-  private syncPlayers(players: readonly RenderablePlayer[], raftTime: number): void {
+  private syncPlayers(
+    players: readonly RenderablePlayer[],
+    raftTime: number,
+    isShocked: boolean
+  ): void {
     const activeIds = new Set<number>();
 
     for (const p of players) {
@@ -306,10 +383,10 @@ export class BoatWorldRenderer {
         this.animalRigs.set(p.id, entry);
       }
 
-      entry.rig.root.position.set(p.localX, 0.08, p.localZ);
+      entry.rig.root.position.set(p.localX, 0.24, p.localZ);
       entry.rig.root.rotation.y = -p.localFacing;
       updateAnimalLabel(entry.rig, p.name, p.gas, p.isLocal, p.connected);
-      animateAnimalRig(entry.rig, raftTime, p.moveSpeedNorm, p.isFarting, p.connected);
+      animateAnimalRig(entry.rig, raftTime, p.moveSpeedNorm, p.isFarting, p.connected, isShocked);
     }
 
     for (const [id, entry] of this.animalRigs.entries()) {
@@ -318,6 +395,33 @@ export class BoatWorldRenderer {
         this.animalRigs.delete(id);
       }
     }
+  }
+
+  private updateProjectedLabels(players: readonly RenderablePlayer[]): void {
+    this.ringRoot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+    const viewW = Math.max(1, window.innerWidth);
+    const viewH = Math.max(1, window.innerHeight);
+
+    const out: ProjectedPlayerLabel[] = [];
+    for (const p of players) {
+      const entry = this.animalRigs.get(p.id);
+      if (!entry) continue;
+      entry.rig.labelAnchor.getWorldPosition(this.tempVec);
+      this.tempVec.project(this.camera);
+      if (this.tempVec.z > 1) continue;
+      out.push({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        gas: p.gas,
+        isLocal: p.isLocal,
+        connected: p.connected,
+        screenX: (this.tempVec.x * 0.5 + 0.5) * viewW,
+        screenY: (-this.tempVec.y * 0.5 + 0.5) * viewH
+      });
+    }
+    this.projectedLabels = out;
   }
 
   private updateParticles(
@@ -455,28 +559,51 @@ export class BoatWorldRenderer {
 
   private updateChaseCamera(raft: RaftState, dt: number): void {
     const cfg = this.cameraConfig;
-    const aspectBonus = this.camera.aspect > 1.75 ? 1.8 : 0;
-    const effectiveDist = cfg.distance + aspectBonus;
-    const effectiveHeight = cfg.height;
-
     if (Math.abs(this.camera.fov - cfg.fov) > 0.1) {
       this.camera.fov = cfg.fov;
       this.camera.updateProjectionMatrix();
     }
 
-    const lookAheadX = Math.max(-7.5, Math.min(7.5, raft.vx * cfg.lookAheadFactor));
-    const lookAheadZ = Math.max(-10.5, Math.min(4.5, raft.vz * cfg.lookAheadFactor));
+    // Aspect-normalized phone-first camera distance so buoy occupies ~28-32% of screen width
+    // and combined buoy + hanging characters occupy ~38-43% across 667x375..932x430 landscape phones.
+    const clampedAspect = Math.max(1.35, Math.min(2.45, this.camera.aspect));
+    const tanHalfFov = Math.tan(((this.camera.fov * 0.5) * Math.PI) / 180);
+    const targetSpanMeters = 16.9 * (cfg.distance / CAMERA_DEFAULTS.distance);
+    const idealRayDist = targetSpanMeters / (2 * tanHalfFov * clampedAspect);
+    const baseRayDist = Math.hypot(cfg.distance, cfg.height) || 1;
+    const rayScale = Math.max(0.75, Math.min(1.55, idealRayDist / baseRayDist));
 
-    const desiredX = raft.x + lookAheadX * 0.4;
+    const effectiveDist = cfg.distance * rayScale;
+    const effectiveHeight = cfg.height * rayScale;
+
+    const lookAheadX = Math.max(-4.5, Math.min(4.5, raft.vx * cfg.lookAheadFactor));
+    const lookAheadZ = Math.max(-6.5, Math.min(2.5, raft.vz * cfg.lookAheadFactor));
+
+    let desiredX = raft.x + lookAheadX * 0.38;
     const desiredY = raft.y + effectiveHeight;
-    const desiredZ = raft.z + effectiveDist + lookAheadZ * 0.25;
+    const desiredZ = raft.z + effectiveDist + lookAheadZ * 0.15;
 
-    const desiredTargetX = raft.x + lookAheadX;
-    const desiredTargetY = raft.y + 0.4;
+    // Keep camera inside canyon lane so cliffs behind a sharp bend never block view
+    if (this.activeMapDef) {
+      const camRiver = sampleRiverCorridors(
+        desiredX,
+        desiredZ,
+        this.activeMapDef.waypoints,
+        this.activeMapDef.shortcutWaypoints
+      );
+      const maxOffset = camRiver.halfWidth + 4.5;
+      const dxCam = desiredX - camRiver.centerX;
+      if (Math.abs(dxCam) > maxOffset) {
+        desiredX = camRiver.centerX + Math.sign(dxCam) * maxOffset;
+      }
+    }
+
+    const desiredTargetX = raft.x + lookAheadX * 0.72;
+    const desiredTargetY = raft.y + 0.3;
     const desiredTargetZ = raft.z - cfg.forwardTargetOffset + lookAheadZ;
 
-    const smoothPos = 1 - Math.exp(-5.0 * dt);
-    const smoothTarget = 1 - Math.exp(-6.5 * dt);
+    const smoothPos = 1 - Math.exp(-5.8 * dt);
+    const smoothTarget = 1 - Math.exp(-7.2 * dt);
 
     this.cameraPos.x += (desiredX - this.cameraPos.x) * smoothPos;
     this.cameraPos.y += (desiredY - this.cameraPos.y) * smoothPos;

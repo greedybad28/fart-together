@@ -37,6 +37,10 @@ const lobbyScreen = document.getElementById('lobby-screen') as HTMLElement;
 const postgameScreen = document.getElementById('postgame-screen') as HTMLElement;
 const topChrome = document.getElementById('top-chrome') as HTMLElement;
 
+const screenLabelsLayer = document.getElementById('screen-labels') as HTMLElement;
+const damageFlash = document.getElementById('damage-flash') as HTMLElement;
+const livesPill = document.querySelector('.lives-pill') as HTMLElement;
+
 // HUD
 const hudLives = document.getElementById('hud-lives') as HTMLElement;
 const hudColorDot = document.getElementById('hud-color-dot') as HTMLElement;
@@ -46,13 +50,15 @@ const hudFps = document.getElementById('hud-fps') as HTMLElement;
 const hudPing = document.getElementById('hud-ping') as HTMLElement;
 const hudPlayers = document.getElementById('hud-players') as HTMLElement;
 const hudTickRate = document.getElementById('hud-tickrate') as HTMLElement;
+const hudDebugNodes = Array.from(document.querySelectorAll('.hud-debug-only')) as HTMLElement[];
 
 const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const lobbyBtn = document.getElementById('lobby-btn') as HTMLButtonElement;
+const debugToggleBtn = document.getElementById('debug-toggle-btn') as HTMLButtonElement;
 const settingsRaceBtn = document.getElementById('settings-race-btn') as HTMLButtonElement;
 const openQrRaceBtn = document.getElementById('open-qr-race-btn') as HTMLButtonElement;
+const debugPanel = document.getElementById('debug-panel') as HTMLElement;
 const raceBar = document.getElementById('race-bar') as HTMLElement;
-const raceMapName = document.getElementById('race-map-name') as HTMLElement;
 const raceCp = document.getElementById('race-cp') as HTMLElement;
 const raceProgressFill = document.getElementById('race-progress-fill') as HTMLElement;
 const racePct = document.getElementById('race-pct') as HTMLElement;
@@ -131,6 +137,7 @@ const closeHowtoBtn = document.getElementById('close-howto-btn') as HTMLButtonEl
 const settingsModal = document.getElementById('settings-modal') as HTMLElement;
 const closeSettingsBtn = document.getElementById('close-settings-btn') as HTMLButtonElement;
 const settingTouchChk = document.getElementById('setting-touch-chk') as HTMLInputElement;
+const settingDebugChk = document.getElementById('setting-debug-chk') as HTMLInputElement;
 const resetCameraBtn = document.getElementById('reset-camera-btn') as HTMLButtonElement;
 const camDistInput = document.getElementById('cam-dist-input') as HTMLInputElement;
 const camHeightInput = document.getElementById('cam-height-input') as HTMLInputElement;
@@ -198,6 +205,7 @@ const myCustomization: PlayerCustomization = {
 
 menuNicknameInput.value = myCustomization.name;
 const urlParams = new URLSearchParams(window.location.search);
+const debugQueryParam = urlParams.get('debug') === '1' || urlParams.get('debug') === 'true';
 const inviteRoomParam = (urlParams.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 if (inviteRoomParam) {
   menuRoomCodeInput.value = inviteRoomParam;
@@ -460,6 +468,7 @@ closeHowtoBtn.addEventListener('click', () => {
 function syncSettingsModal(): void {
   const cfg = renderer.getCameraConfig();
   settingTouchChk.checked = touchControls.isVisible();
+  settingDebugChk.checked = renderer.isDebugMode();
   camDistInput.value = String(cfg.distance);
   camHeightInput.value = String(cfg.height);
   camFovInput.value = String(cfg.fov);
@@ -467,6 +476,27 @@ function syncSettingsModal(): void {
   camHeightVal.textContent = cfg.height.toFixed(1);
   camFovVal.textContent = String(cfg.fov);
 }
+
+function setDebugEnabled(enabled: boolean): void {
+  renderer.setDebugMode(enabled);
+  debugToggleBtn.classList.toggle('active', enabled);
+  debugPanel.hidden = !enabled;
+  settingDebugChk.checked = enabled;
+  for (const node of hudDebugNodes) {
+    node.hidden = !enabled;
+  }
+}
+
+if (debugQueryParam) {
+  setDebugEnabled(true);
+}
+
+debugToggleBtn.addEventListener('click', () => {
+  setDebugEnabled(!renderer.isDebugMode());
+});
+settingDebugChk.addEventListener('change', () => {
+  setDebugEnabled(settingDebugChk.checked);
+});
 
 menuSettingsBtn.addEventListener('click', () => {
   syncSettingsModal();
@@ -685,13 +715,18 @@ function renderLobbyUI(): void {
   if (renderKey === lastLobbyRenderKey) return;
   lastLobbyRenderKey = renderKey;
 
-  // Skin selector
+  // Skin selector with vibrant swatch dots
   skinSelector.innerHTML = '';
   for (const skin of BUOY_SKINS) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `skin-chip${currentSkin === skin.id ? ' selected' : ''}`;
-    btn.textContent = skin.name;
+    const dot = document.createElement('span');
+    dot.className = 'skin-dot';
+    dot.style.background = `linear-gradient(135deg, ${skin.baseColor} 55%, ${skin.accentColor} 55%)`;
+    const txt = document.createElement('span');
+    txt.textContent = skin.name;
+    btn.append(dot, txt);
     btn.disabled = !isHost;
     btn.addEventListener('click', () => {
       if (isHost) netClient.sendSelectSkin(skin.id);
@@ -953,11 +988,22 @@ function updateRaceHud(): void {
   restartBtn.hidden = !isHost;
   lobbyBtn.hidden = !isHost;
   raceBar.hidden = false;
-  raceMapName.textContent = activeMap.name;
   raceCp.textContent = `CP ${checkpointIndex}/${activeMap.checkpoints.length}`;
   raceProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, raceProgress)).toFixed(3)})`;
   racePct.textContent = `${Math.round(raceProgress * 100)}%`;
   raceTimer.textContent = `${(matchElapsedMs / 1000).toFixed(1)}s`;
+}
+
+let damageFlashTimer: number | null = null;
+function triggerDamageFeedback(): void {
+  damageFlash.classList.add('active');
+  livesPill.classList.remove('damage-shake');
+  void livesPill.offsetWidth;
+  livesPill.classList.add('damage-shake');
+  if (damageFlashTimer !== null) window.clearTimeout(damageFlashTimer);
+  damageFlashTimer = window.setTimeout(() => {
+    damageFlash.classList.remove('active');
+  }, 360);
 }
 
 const netClient = new NetClient({
@@ -1010,9 +1056,13 @@ const netClient = new NetClient({
     currentMapId = msg.mapId;
     currentSkin = msg.buoySkin;
     lobbySettings = msg.settings;
+    const prevLives = sharedLives;
     sharedLives = msg.lives;
     maxLives = msg.maxLives;
     invulnerableMs = msg.invulnerableMs;
+    if (msg.lives < prevLives && (msg.phase === 'racing' || msg.phase === 'gameover')) {
+      triggerDamageFeedback();
+    }
     countdownMs = msg.countdownMs;
     checkpointIndex = msg.checkpointIndex;
     raceProgress = msg.raceProgress;
@@ -1273,8 +1323,9 @@ function frame(now: number): void {
     touchControls.updateGasRatio(1);
   }
 
+  const activeRaft = inRoom ? world.raft : latestRaft;
   renderer.render(
-    inRoom ? world.raft : latestRaft,
+    activeRaft,
     players,
     currentMapId,
     currentSkin,
@@ -1285,8 +1336,113 @@ function frame(now: number): void {
     frameDt
   );
 
+  renderScreenSpaceLabels();
+  updateDebugReadout(activeRaft);
+
   requestAnimationFrame(frame);
 }
+
+const labelElements = new Map<
+  number,
+  { root: HTMLElement; text: HTMLElement; fill: HTMLElement }
+>();
+
+function renderScreenSpaceLabels(): void {
+  const showLabels = inRoom && (matchPhase === 'countdown' || matchPhase === 'racing');
+  screenLabelsLayer.hidden = !showLabels;
+  if (!showLabels) {
+    return;
+  }
+
+  const labels = renderer.getProjectedLabels();
+  const viewW = Math.max(1, window.innerWidth);
+  const viewH = Math.max(1, window.innerHeight);
+
+  // Clamp & gently separate vertically overlapping labels so nearby teammates stay readable
+  const positioned = labels
+    .map((l) => ({
+      ...l,
+      x: Math.max(64, Math.min(viewW - 64, l.screenX)),
+      y: Math.max(76, Math.min(viewH - 28, l.screenY))
+    }))
+    .sort((a, b) => a.y - b.y);
+
+  for (let i = 1; i < positioned.length; i++) {
+    for (let j = i - 1; j >= 0; j--) {
+      const dx = Math.abs(positioned[i].x - positioned[j].x);
+      const dy = positioned[i].y - positioned[j].y;
+      if (dx < 96 && dy < 30) {
+        positioned[i].y = Math.min(viewH - 24, positioned[j].y + 30);
+      }
+    }
+  }
+
+  const activeIds = new Set<number>();
+  for (const item of positioned) {
+    activeIds.add(item.id);
+    let nodes = labelElements.get(item.id);
+    if (!nodes) {
+      const root = document.createElement('div');
+      root.className = 'player-screen-label';
+      const text = document.createElement('span');
+      text.className = 'player-label-text';
+      const bar = document.createElement('div');
+      bar.className = 'player-label-gas';
+      const fill = document.createElement('div');
+      fill.className = 'player-label-gas-fill';
+      bar.appendChild(fill);
+      root.append(text, bar);
+      screenLabelsLayer.appendChild(root);
+      nodes = { root, text, fill };
+      labelElements.set(item.id, nodes);
+    }
+
+    nodes.root.classList.toggle('player-label-local', item.isLocal);
+    nodes.root.style.transform = `translate3d(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+    nodes.text.textContent = item.connected
+      ? item.isLocal
+        ? `★ ${item.name}`
+        : item.name
+      : `${item.name} (Away)`;
+    nodes.text.style.color = item.connected ? item.color : '#94a3b8';
+
+    const ratio = Math.max(0, Math.min(1, item.gas / PLAYER_PHYSICS.maxGas));
+    nodes.fill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+    nodes.fill.style.background =
+      ratio > 0.35 ? '#84cc16' : ratio > 0.15 ? '#fbbf24' : '#fb7185';
+  }
+
+  for (const [id, nodes] of labelElements.entries()) {
+    if (!activeIds.has(id)) {
+      nodes.root.remove();
+      labelElements.delete(id);
+    }
+  }
+}
+
+function updateDebugReadout(raft: RaftState): void {
+  const showDebugPanel =
+    renderer.isDebugMode() && inRoom && (matchPhase === 'countdown' || matchPhase === 'racing');
+  debugPanel.hidden = !showDebugPanel;
+  if (!showDebugPanel) return;
+  const metrics = renderer.measureBuoyScreenMetrics(raft);
+  const report = renderer.getDebugReport();
+  const status = report
+    ? report.valid
+      ? `VALID`
+      : `ERRORS:${report.issues.length}`
+    : '...';
+  const fpsStr = hudFps.textContent || '--';
+  debugPanel.textContent = `${status} | Buoy ${metrics.buoyWidthPct}% • Crew ${metrics.groupWidthPct}% (Y:${metrics.buoyCenterYPct}%) | ${fpsStr}fps | (${raft.x.toFixed(1)}, ${raft.y.toFixed(1)}, ${raft.z.toFixed(1)})`;
+}
+
+// Diagnostic API for automated viewport/framing verification
+(window as unknown as { __FT_DEBUG__?: unknown }).__FT_DEBUG__ = {
+  setDebug: (v: boolean) => setDebugEnabled(v),
+  getMetrics: () => renderer.measureBuoyScreenMetrics(latestRaft),
+  getReport: () => renderer.getDebugReport(),
+  getLabels: () => renderer.getProjectedLabels()
+};
 
 updateActiveScreenVisibility();
 requestAnimationFrame(frame);

@@ -42,6 +42,7 @@ export type ObstacleDef =
       depth: number;
       height?: number;
       angle?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -52,6 +53,7 @@ export type ObstacleDef =
       z: number;
       radius: number;
       height?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -64,6 +66,7 @@ export type ObstacleDef =
       pillarWidth: number;
       depth: number;
       angle?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -76,6 +79,7 @@ export type ObstacleDef =
       thickness: number;
       speed: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -91,6 +95,7 @@ export type ObstacleDef =
       ampZ: number;
       speed: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -104,6 +109,7 @@ export type ObstacleDef =
       speed: number;
       radius: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -116,6 +122,7 @@ export type ObstacleDef =
       radius: number;
       speed: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -129,6 +136,7 @@ export type ObstacleDef =
       depth: number;
       period: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -143,6 +151,7 @@ export type ObstacleDef =
       speed?: number;
       phase?: number;
       bounceSpeed: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -154,6 +163,7 @@ export type ObstacleDef =
       radius: number;
       period: number;
       phase?: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -168,6 +178,7 @@ export type ObstacleDef =
       speed?: number;
       phase?: number;
       knockbackSpeed: number;
+      dangerous?: boolean;
     }
   | {
       id: string;
@@ -208,6 +219,32 @@ export type ObstacleDef =
       swirlForce: number;
       swirlDir: 1 | -1;
     };
+
+export function isDangerousObstacle(obs: ObstacleDef): boolean {
+  if ('dangerous' in obs && typeof obs.dangerous === 'boolean') {
+    return obs.dangerous;
+  }
+  switch (obs.type) {
+    case 'mine':
+    case 'falling_rock':
+    case 'bouncing_bumper':
+    case 'swinging_pendulum':
+    case 'rotating_bar':
+      return true;
+    case 'moving_box':
+      return obs.kind === 'pirate_gate' || obs.kind === 'pool_barrier';
+    case 'static_box':
+    case 'static_circle':
+      return obs.kind === 'chain_barrel';
+    case 'archway':
+    case 'drifting_circle':
+    case 'timed_gate':
+    case 'ramp':
+    case 'current_zone':
+    case 'whirlpool':
+      return false;
+  }
+}
 
 export interface EvaluatedBox {
   x: number;
@@ -317,8 +354,9 @@ export function evaluateTimedGate(
   timeSec: number
 ): { leftBox: EvaluatedBox; rightBox: EvaluatedBox; openRatio: number } {
   const omega = (Math.PI * 2) / Math.max(0.5, obs.period);
-  const openRatio = 0.5 + 0.5 * Math.sin(timeSec * omega + (obs.phase ?? 0));
-  const halfGap = obs.maxGap * 0.5 * openRatio + 0.3;
+  // Plateaued wave holds full open & full closed smoothly so traversal windows stay fair
+  const openRatio = Math.max(0, Math.min(1, 0.5 + 0.72 * Math.sin(timeSec * omega + (obs.phase ?? 0))));
+  const halfGap = obs.maxGap * 0.5 * openRatio + 0.35;
   const offsetCenter = halfGap + obs.leafWidth * 0.5;
   return {
     openRatio,
@@ -432,7 +470,9 @@ function resolveBoatVsCircle(
   cvz: number,
   restitution = 0.45,
   extraKnockbackSpeed = 0,
-  forceDamage = false
+  forceDamage = false,
+  isDangerous = false,
+  recoveryTarget?: { x: number; z: number }
 ): CollisionOutcome {
   const dx = raft.x - cx;
   const dz = raft.z - cz;
@@ -453,7 +493,7 @@ function resolveBoatVsCircle(
   const rvx = vx - cvx;
   const rvz = vz - cvz;
   const vn = rvx * nx + rvz * nz;
-  const hitDamage = forceDamage || vn < -DAMAGE_SPEED_THRESHOLD;
+  const hitDamage = isDangerous && (forceDamage || vn < -DAMAGE_SPEED_THRESHOLD * 0.75);
 
   if (vn < 0) {
     const impulse = -(1 + restitution) * vn;
@@ -465,8 +505,25 @@ function resolveBoatVsCircle(
   }
 
   if (extraKnockbackSpeed > 0) {
-    vx = nx * extraKnockbackSpeed;
-    vz = nz * extraKnockbackSpeed;
+    // Steer knockback slightly toward river centerline if near cliff edges so players never get trapped
+    let kx = nx;
+    let kz = nz;
+    if (recoveryTarget) {
+      const toCenterX = recoveryTarget.x - x;
+      const toCenterZ = recoveryTarget.z - z;
+      const len = Math.hypot(toCenterX, toCenterZ);
+      if (len > 0.2) {
+        const cxn = toCenterX / len;
+        const czn = toCenterZ / len;
+        kx = nx * 0.72 + cxn * 0.28;
+        kz = nz * 0.72 + czn * 0.28;
+        const kLen = Math.hypot(kx, kz) || 1;
+        kx /= kLen;
+        kz /= kLen;
+      }
+    }
+    vx = kx * extraKnockbackSpeed;
+    vz = kz * extraKnockbackSpeed;
     omega += (Math.sin(cx + cz) >= 0 ? 1 : -1) * 2.2;
   }
 
@@ -477,7 +534,12 @@ function resolveBoatVsCircle(
   };
 }
 
-function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): CollisionOutcome {
+function resolveBoatVsBox(
+  raft: RaftState,
+  box: EvaluatedBox,
+  isDangerous = false,
+  recoveryTarget?: { x: number; z: number }
+): CollisionOutcome {
   const cos = Math.cos(box.angle);
   const sin = Math.sin(box.angle);
   const relX = raft.x - box.x;
@@ -536,16 +598,26 @@ function resolveBoatVsBox(raft: RaftState, box: EvaluatedBox): CollisionOutcome 
   const rvx = vx - obsSurfaceVx;
   const rvz = vz - obsSurfaceVz;
   const vn = rvx * nx + rvz * nz;
-  const hitDamage = vn < -DAMAGE_SPEED_THRESHOLD;
+  const hitDamage = isDangerous && vn < -DAMAGE_SPEED_THRESHOLD * 0.7;
 
   if (vn < 0) {
-    const restitution = 0.42;
+    const restitution = isDangerous ? 0.65 : 0.42;
     const impulse = -(1 + restitution) * vn;
     vx += impulse * nx;
     vz += impulse * nz;
 
     const vt = -rvx * nz + rvz * nx;
     omega += vt * 0.1 + box.omega * 0.16;
+  }
+
+  if (isDangerous && hitDamage && recoveryTarget) {
+    const toCenterX = recoveryTarget.x - (raft.x + nx * penetration);
+    const toCenterZ = recoveryTarget.z - (raft.z + nz * penetration);
+    const len = Math.hypot(toCenterX, toCenterZ);
+    if (len > 0.25) {
+      vx += (toCenterX / len) * 2.2;
+      vz += (toCenterZ / len) * 2.2;
+    }
   }
 
   return {
@@ -652,7 +724,8 @@ export function computeObstacleForces(
 export function resolveObstacleCollisionsDetailed(
   raft: RaftState,
   obstacles: readonly ObstacleDef[],
-  waterY: number
+  waterY: number,
+  recoveryTarget?: { x: number; z: number }
 ): CollisionOutcome {
   let next = raft;
   let hitDamage = false;
@@ -670,24 +743,32 @@ export function resolveObstacleCollisionsDetailed(
   const heightAboveWater = next.y - waterY;
 
   for (const obs of obstacles) {
+    const danger = isDangerousObstacle(obs);
     switch (obs.type) {
       case 'static_box':
         applyOutcome(
-          resolveBoatVsBox(next, {
-            x: obs.x,
-            y: obs.y ?? 0,
-            z: obs.z,
-            width: obs.width,
-            depth: obs.depth,
-            angle: obs.angle ?? 0,
-            vx: 0,
-            vz: 0,
-            omega: 0
-          })
+          resolveBoatVsBox(
+            next,
+            {
+              x: obs.x,
+              y: obs.y ?? 0,
+              z: obs.z,
+              width: obs.width,
+              depth: obs.depth,
+              angle: obs.angle ?? 0,
+              vx: 0,
+              vz: 0,
+              omega: 0
+            },
+            danger,
+            recoveryTarget
+          )
         );
         break;
       case 'static_circle':
-        applyOutcome(resolveBoatVsCircle(next, obs.x, obs.z, obs.radius, 0, 0));
+        applyOutcome(
+          resolveBoatVsCircle(next, obs.x, obs.z, obs.radius, 0, 0, 0.45, 0, false, danger, recoveryTarget)
+        );
         break;
       case 'archway': {
         const halfOpen = obs.openingWidth * 0.5;
@@ -697,49 +778,84 @@ export function resolveObstacleCollisionsDetailed(
         const sin = Math.sin(angle);
         for (const side of [-1, 1]) {
           applyOutcome(
-            resolveBoatVsBox(next, {
-              x: obs.x + side * offset * cos,
-              y: obs.y ?? 0,
-              z: obs.z - side * offset * sin,
-              width: obs.pillarWidth,
-              depth: obs.depth,
-              angle,
-              vx: 0,
-              vz: 0,
-              omega: 0
-            })
+            resolveBoatVsBox(
+              next,
+              {
+                x: obs.x + side * offset * cos,
+                y: obs.y ?? 0,
+                z: obs.z - side * offset * sin,
+                width: obs.pillarWidth,
+                depth: obs.depth,
+                angle,
+                vx: 0,
+                vz: 0,
+                omega: 0
+              },
+              danger,
+              recoveryTarget
+            )
           );
         }
         break;
       }
       case 'rotating_bar':
         if (heightAboveWater < 1.35) {
-          applyOutcome(resolveBoatVsBox(next, evaluateRotatingBar(obs, next.time)));
+          applyOutcome(
+            resolveBoatVsBox(next, evaluateRotatingBar(obs, next.time), danger, recoveryTarget)
+          );
         }
         break;
       case 'moving_box':
         if (heightAboveWater < 1.55) {
-          applyOutcome(resolveBoatVsBox(next, evaluateMovingBox(obs, next.time)));
+          applyOutcome(
+            resolveBoatVsBox(next, evaluateMovingBox(obs, next.time), danger, recoveryTarget)
+          );
         }
         break;
       case 'swinging_pendulum': {
         const ball = evaluateSwingingPendulum(obs, next.time);
         applyOutcome(
-          resolveBoatVsCircle(next, ball.x, ball.z, ball.radius, ball.vx, ball.vz, 0.7)
+          resolveBoatVsCircle(
+            next,
+            ball.x,
+            ball.z,
+            ball.radius,
+            ball.vx,
+            ball.vz,
+            0.7,
+            danger ? 7.2 : 0,
+            danger,
+            danger,
+            recoveryTarget
+          )
         );
         break;
       }
       case 'drifting_circle': {
         if (heightAboveWater < 1.2) {
           const item = evaluateDriftingCircle(obs, next.time);
-          applyOutcome(resolveBoatVsCircle(next, item.x, item.z, item.radius, item.vx, item.vz));
+          applyOutcome(
+            resolveBoatVsCircle(
+              next,
+              item.x,
+              item.z,
+              item.radius,
+              item.vx,
+              item.vz,
+              0.45,
+              0,
+              false,
+              danger,
+              recoveryTarget
+            )
+          );
         }
         break;
       }
       case 'timed_gate': {
         const gate = evaluateTimedGate(obs, next.time);
-        applyOutcome(resolveBoatVsBox(next, gate.leftBox));
-        applyOutcome(resolveBoatVsBox(next, gate.rightBox));
+        applyOutcome(resolveBoatVsBox(next, gate.leftBox, danger, recoveryTarget));
+        applyOutcome(resolveBoatVsBox(next, gate.rightBox, danger, recoveryTarget));
         break;
       }
       case 'bouncing_bumper': {
@@ -753,7 +869,10 @@ export function resolveObstacleCollisionsDetailed(
             bumper.vx,
             bumper.vz,
             1.35,
-            obs.bounceSpeed
+            obs.bounceSpeed,
+            danger,
+            danger,
+            recoveryTarget
           )
         );
         break;
@@ -770,7 +889,9 @@ export function resolveObstacleCollisionsDetailed(
             mine.vz,
             0.9,
             obs.knockbackSpeed,
-            true
+            true,
+            danger,
+            recoveryTarget
           )
         );
         break;
@@ -778,7 +899,21 @@ export function resolveObstacleCollisionsDetailed(
       case 'falling_rock': {
         const rock = evaluateFallingRock(obs, next.time);
         if (rock.isDangerous) {
-          applyOutcome(resolveBoatVsCircle(next, rock.x, rock.z, rock.radius, 0, 0, 0.85, 8.5, true));
+          applyOutcome(
+            resolveBoatVsCircle(
+              next,
+              rock.x,
+              rock.z,
+              rock.radius,
+              0,
+              0,
+              0.85,
+              8.5,
+              true,
+              danger,
+              recoveryTarget
+            )
+          );
         }
         break;
       }

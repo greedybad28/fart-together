@@ -5,9 +5,10 @@ A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friend
 ## Features
 
 - **Main Menu & LAN Lobbies**: Create or join lobbies via 4-character room codes, `?room=CODE` links, live Active LAN Lobbies list, or offline QR codes.
-- **Player Customization & 5 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 5 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Toxic Tube`, `Captain Ring`).
+- **Player Customization & 6 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 6 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Crispy Vada`, `Toxic Tube`, `Captain Ring`).
+- **Phone-First Camera, Screen Labels & Touch Controls**: Aspect-normalized chase camera keeps the buoy at ~29–31% of smartphone screen width (group ~39–41%), paired with crisp `18–22px` screen-space player names, `126px` virtual joystick, `108px` `FART` button, and live heart damage flash.
 - **Dynamic Host Transfer & Migration**: Manual host transfer (`⋮` -> **Make Host**) with confirmation, plus automatic host migration after a 5-second disconnect grace window to the longest-connected player without interrupting the race.
-- **Ready Countdown, 3 Shared Lives & Post-Game Stats**: Requires `>= 2` ready players, launches with a 3-second countdown, tracks 3 shared lives with per-player collision attribution and fart-time stats, and keeps the party together across rematches.
+- **Obstacle Validation & Physics Traversal**: All **Cliffhanger** sections use `EFFECTIVE_BUOY_DIAMETER` (`6.75m`) minimum passage rules (`>= 1.35x`), bright hazard warnings on damaging traps, non-lethal riverbank/rock bounces, an in-game `Debug` collider overlay (`?debug=1`), and automated 2/3/8-player physics traversal tests.
 
 ## Quick Start
 

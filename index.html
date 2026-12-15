@@ -14,6 +14,12 @@
   <body>
     <canvas id="game-canvas"></canvas>
 
+    <!-- Screen-Space 18-22px Player Labels -->
+    <div id="screen-labels" aria-hidden="true"></div>
+
+    <!-- Brief Red Damage Flash Overlay -->
+    <div id="damage-flash" aria-hidden="true"></div>
+
     <!-- In-Race / Countdown HUD -->
     <div id="top-chrome" hidden>
       <header id="top-bar">
@@ -31,35 +37,29 @@
               <div id="hud-gas-fill" class="gas-fill"></div>
             </div>
           </div>
-          <div class="hud-item">
-            <span class="hud-label">FPS</span>
-            <span id="hud-fps" class="hud-value">--</span>
-          </div>
-          <div class="hud-item">
+          <div class="hud-item hud-telemetry">
             <span class="hud-label">PING</span>
             <span id="hud-ping" class="hud-value">-- ms</span>
           </div>
-          <div class="hud-item">
+          <div class="hud-item hud-telemetry">
             <span class="hud-label">CREW</span>
             <span id="hud-players" class="hud-value">0/8</span>
           </div>
-          <div class="hud-item">
-            <span class="hud-label">SRV</span>
-            <span id="hud-tickrate" class="hud-value">-- Hz</span>
-          </div>
+          <span id="hud-fps" hidden>--</span>
+          <span id="hud-tickrate" hidden>-- Hz</span>
         </div>
 
         <div id="top-actions">
           <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
           <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
+          <button id="debug-toggle-btn" class="pill-btn" type="button">Debug</button>
           <button id="settings-race-btn" class="pill-btn" type="button">Settings</button>
           <button id="open-qr-race-btn" class="pill-btn pill-btn-accent" type="button">Invite</button>
         </div>
       </header>
 
       <div id="race-bar" hidden>
-        <span id="race-map-name" class="race-title">Cliffhanger</span>
-        <span id="race-cp" class="race-stat">CP 0/8</span>
+        <span id="race-cp" class="race-cp-badge">CP 0/8</span>
         <div class="race-track">
           <div id="race-progress-fill" class="race-fill"></div>
         </div>
@@ -71,6 +71,8 @@
         Spectating active race — you will join next round!
       </div>
     </div>
+
+    <div id="debug-panel" class="debug-panel" hidden></div>
 
     <div id="toast-banner" hidden></div>
 
@@ -93,7 +95,7 @@
       <div id="action-buttons">
         <button id="btn-fart" class="touch-btn touch-btn-fart" type="button">
           <span id="fart-btn-fill"></span>
-          <span class="touch-btn-label">HOLD<br />TO FART</span>
+          <span class="touch-btn-label">FART</span>
         </button>
       </div>
     </div>
@@ -374,17 +376,21 @@
           <input id="setting-touch-chk" type="checkbox" />
           <span>Show On-Screen Touch Controls</span>
         </label>
-        <label class="slider-row">
-          <span>Camera Distance: <strong id="cam-dist-val">25.5</strong>m</span>
-          <input id="cam-dist-input" type="range" min="16" max="38" step="0.5" value="25.5" />
+        <label class="inline-toggle">
+          <input id="setting-debug-chk" type="checkbox" />
+          <span>Obstacle Validation Debug Overlay</span>
         </label>
         <label class="slider-row">
-          <span>Camera Height: <strong id="cam-height-val">19.2</strong>m</span>
-          <input id="cam-height-input" type="range" min="12" max="30" step="0.5" value="19.2" />
+          <span>Camera Distance: <strong id="cam-dist-val">8.0</strong>m</span>
+          <input id="cam-dist-input" type="range" min="4.5" max="18" step="0.2" value="8.0" />
         </label>
         <label class="slider-row">
-          <span>Camera FOV: <strong id="cam-fov-val">60</strong>°</span>
-          <input id="cam-fov-input" type="range" min="48" max="76" step="1" value="60" />
+          <span>Camera Height: <strong id="cam-height-val">7.1</strong>m</span>
+          <input id="cam-height-input" type="range" min="3.5" max="15" step="0.2" value="7.1" />
+        </label>
+        <label class="slider-row">
+          <span>Camera FOV: <strong id="cam-fov-val">48</strong>°</span>
+          <input id="cam-fov-input" type="range" min="36" max="68" step="1" value="48" />
         </label>
         <button id="reset-camera-btn" type="button" class="cartoon-btn btn-slate">
           Reset Camera Defaults

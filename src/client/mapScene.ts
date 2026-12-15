@@ -9,7 +9,8 @@ import {
   evaluateMovingBox,
   evaluateRotatingBar,
   evaluateSwingingPendulum,
-  evaluateTimedGate
+  evaluateTimedGate,
+  isDangerousObstacle
 } from '../shared/obstacles.js';
 import type { RiverWaypoint } from '../shared/river.js';
 
@@ -33,9 +34,11 @@ const MATS = {
   logBand: new THREE.MeshLambertMaterial({ color: '#16a34a', flatShading: true }),
   bamboo: new THREE.MeshLambertMaterial({ color: '#84cc16', flatShading: true }),
   warning: new THREE.MeshBasicMaterial({ color: '#ef4444' }),
-  paddle: new THREE.MeshLambertMaterial({ color: '#f43f5e', flatShading: true }),
+  hazardOrange: new THREE.MeshLambertMaterial({ color: '#f97316', flatShading: true }),
+  hazardGlow: new THREE.MeshBasicMaterial({ color: '#ff4500', transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+  paddle: new THREE.MeshLambertMaterial({ color: '#f97316', flatShading: true }),
   paddleHub: new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true }),
-  poolBarrier: new THREE.MeshLambertMaterial({ color: '#ec4899', flatShading: true }),
+  poolBarrier: new THREE.MeshLambertMaterial({ color: '#f97316', flatShading: true }),
   platform: new THREE.MeshLambertMaterial({ color: '#38bdf8', flatShading: true }),
   inflatable: new THREE.MeshLambertMaterial({ color: '#fb7185', flatShading: true }),
   bumper: new THREE.MeshLambertMaterial({ color: '#facc15', flatShading: true }),
@@ -120,15 +123,15 @@ function buildCorridorMeshes(
       aRf.x, a.y - 0.08, aRf.z, bR.x, b.y - 0.08, bR.z, bRf.x, b.y - 0.08, bRf.z
     );
 
-    // Raised flat-shaded terrain banks + outer chunky cliff ridge
-    const bankOuter = 18;
+    // Raised flat-shaded terrain banks + stepped canyon ridge clear of low camera frustum
+    const bankOuter = 22;
     const aLo = { x: aL.x - rx * bankOuter, z: aL.z - rz * bankOuter };
     const bLo = { x: bL.x - rx * bankOuter, z: bL.z - rz * bankOuter };
     const aRo = { x: aR.x + rx * bankOuter, z: aR.z + rz * bankOuter };
     const bRo = { x: bR.x + rx * bankOuter, z: bR.z + rz * bankOuter };
 
-    const hBankA = a.y + 1.0;
-    const hBankB = b.y + 1.0;
+    const hBankA = a.y + 0.85;
+    const hBankB = b.y + 0.85;
     const hWaterA = a.y - 0.4;
     const hWaterB = b.y - 0.4;
 
@@ -147,8 +150,8 @@ function buildCorridorMeshes(
       aR.x, hBankA, aR.z, bR.x, hWaterB, bR.z, bR.x, hBankB, bR.z
     );
 
-    // Tall stepped canyon cliff ridges flanking the winding river
-    const cliffH = a.isCave || b.isCave ? 13.0 : 15.5;
+    // Tall canyon cliff ridges set well behind outer shoreline so camera never gets clipped
+    const cliffH = a.isCave || b.isCave ? 13.5 : 15.5;
     cliffPos.push(
       aLo.x, hBankA, aLo.z, bLo.x, hBankB, bLo.z, bLo.x, hBankB + cliffH, bLo.z,
       aLo.x, hBankA, aLo.z, bLo.x, hBankB + cliffH, bLo.z, aLo.x, hBankA + cliffH, aLo.z,
@@ -156,10 +159,10 @@ function buildCorridorMeshes(
       aRo.x, hBankA + cliffH, aRo.z, bRo.x, hBankB, bRo.z, aRo.x, hBankA, aRo.z
     );
 
-    // Dark cave ceiling overhang across cave segments (Section 15)
+    // Dark cave ceiling overhang set high above close camera altitude (Section 15)
     if (a.isCave || b.isCave) {
-      const ceilA = a.y + 9.2;
-      const ceilB = b.y + 9.2;
+      const ceilA = a.y + 11.8;
+      const ceilB = b.y + 11.8;
       cliffPos.push(
         aL.x, ceilA, aL.z, bL.x, ceilB, bL.z, bR.x, ceilB, bR.z,
         aL.x, ceilA, aL.z, bR.x, ceilB, bR.z, aR.x, ceilA, aR.z
@@ -274,27 +277,53 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
   finishRing.position.set(map.finishX, map.finishY - 0.02, map.finishZ);
   group.add(finishRing);
 
-  const cpBuoyGeo = trackGeo(new THREE.CylinderGeometry(0.4, 0.5, 1.6, 7));
-  const cpRingGeo = trackGeo(new THREE.RingGeometry(6.8, 7.6, 24));
-  cpRingGeo.rotateX(-Math.PI / 2);
+  const cpBuoyGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.56, 2.0, 8));
 
-  for (const cp of map.checkpoints) {
+  for (let idx = 0; idx < map.checkpoints.length; idx++) {
+    const cp = map.checkpoints[idx];
+    const cpRingGeo = trackGeo(new THREE.RingGeometry(Math.max(1.2, cp.radius - 0.52), cp.radius, 28));
+    cpRingGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#facc15',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.6
+      opacity: 0.85
     });
     const ring = new THREE.Mesh(cpRingGeo, ringMat);
-    ring.position.set(cp.x, cp.y - 0.03, cp.z);
+    ring.position.set(cp.x, cp.y + 0.02, cp.z);
     group.add(ring);
     checkpointRings.push(ring);
 
     for (const side of [-1, 1]) {
       const b = new THREE.Mesh(cpBuoyGeo, goldMat);
-      b.position.set(cp.x + side * cp.radius * 0.85, cp.y + 0.45, cp.z);
+      b.position.set(cp.x + side * cp.radius * 0.92, cp.y + 0.65, cp.z);
       group.add(b);
     }
+
+    // Floating crisp checkpoint number badge directly above ring
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 128;
+    badgeCanvas.height = 128;
+    const bCtx = badgeCanvas.getContext('2d')!;
+    bCtx.fillStyle = '#0f172a';
+    bCtx.beginPath();
+    bCtx.arc(64, 64, 54, 0, Math.PI * 2);
+    bCtx.fill();
+    bCtx.lineWidth = 8;
+    bCtx.strokeStyle = '#facc15';
+    bCtx.stroke();
+    bCtx.fillStyle = '#fef08a';
+    bCtx.font = 'bold 64px system-ui, -apple-system, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText(`${idx + 1}`, 64, 68);
+    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    const badgeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: badgeTex, transparent: true })
+    );
+    badgeSprite.position.set(cp.x, cp.y + 3.2, cp.z);
+    badgeSprite.scale.set(2.4, 2.4, 1);
+    group.add(badgeSprite);
   }
 
   // 4. Interactive & moving obstacles
@@ -306,17 +335,22 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
     for (const u of updaters) {
       u.update(timeSec);
     }
+    const pulse = 1 + Math.sin(timeSec * 5.2) * 0.055;
     for (let i = 0; i < checkpointRings.length; i++) {
-      const mat = checkpointRings[i].material as THREE.MeshBasicMaterial;
+      const ring = checkpointRings[i];
+      const mat = ring.material as THREE.MeshBasicMaterial;
       if (i < checkpointIndex) {
         mat.color.set('#22c55e');
-        mat.opacity = 0.78;
+        mat.opacity = 0.82;
+        ring.scale.setScalar(1);
       } else if (i === checkpointIndex) {
         mat.color.set('#facc15');
-        mat.opacity = 0.7;
+        mat.opacity = 0.82 + Math.sin(timeSec * 6) * 0.16;
+        ring.scale.setScalar(pulse);
       } else {
-        mat.color.set('#94a3b8');
-        mat.opacity = 0.3;
+        mat.color.set('#38bdf8');
+        mat.opacity = 0.45;
+        ring.scale.setScalar(1);
       }
     }
   };
@@ -489,6 +523,7 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'rotating_bar') {
+    const dangerous = isDangerousObstacle(obs);
     const barGroup = new THREE.Group();
     barGroup.position.set(obs.x, baseY + 0.35, obs.z);
 
@@ -500,8 +535,8 @@ function buildObstacleVisual(
       barGroup.add(new THREE.Mesh(logGeo, MATS.log));
 
       const moss = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(obs.length * 0.35, obs.thickness * 0.9, obs.thickness * 1.05)),
-        MATS.logBand
+        trackGeo(new THREE.BoxGeometry(obs.length * 0.3, obs.thickness * 0.9, obs.thickness * 1.05)),
+        dangerous ? MATS.hazardOrange : MATS.logBand
       );
       barGroup.add(moss);
     } else {
@@ -516,6 +551,16 @@ function buildObstacleVisual(
       barGroup.add(blade, hub);
     }
 
+    if (dangerous) {
+      const tipGeo = trackGeo(new THREE.ConeGeometry(obs.thickness * 0.52, 0.9, 6));
+      for (const side of [-1, 1]) {
+        const cap = new THREE.Mesh(tipGeo, MATS.warning);
+        cap.position.set(side * (obs.length * 0.5 + 0.25), 0.1, 0);
+        cap.rotation.z = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+        barGroup.add(cap);
+      }
+    }
+
     group.add(barGroup);
     updaters.push({
       update: (t) => {
@@ -526,14 +571,25 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'moving_box') {
+    const dangerous = isDangerousObstacle(obs);
     const mat =
-      obs.kind === 'log'
+      dangerous
+        ? MATS.hazardOrange
+        : obs.kind === 'log'
         ? MATS.log
         : obs.kind === 'platform'
         ? MATS.platform
         : MATS.poolBarrier;
     const mesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(obs.width, 1.8, obs.depth)), mat);
     mesh.position.set(obs.x, baseY + 0.5, obs.z);
+    if (dangerous) {
+      const stripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(obs.width * 0.88, 0.28, obs.depth * 1.06)),
+        MATS.warning
+      );
+      stripe.position.y = 0.85;
+      mesh.add(stripe);
+    }
     group.add(mesh);
 
     updaters.push({
@@ -565,7 +621,7 @@ function buildObstacleVisual(
       obs.kind === 'inflatable'
         ? MATS.inflatable
         : obs.kind === 'hammer'
-        ? MATS.log
+        ? MATS.hazardOrange
         : MATS.barrel;
     const payload = new THREE.Mesh(
       trackGeo(
@@ -580,6 +636,11 @@ function buildObstacleVisual(
     if (obs.kind === 'hammer') {
       payload.rotation.z = Math.PI / 2;
     }
+    const dangerBand = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(obs.radius * 0.8, 0.16, 7, 16)),
+      MATS.warning
+    );
+    payload.add(dangerBand);
     payload.position.set(obs.pivotX, baseY + 0.85, obs.pivotZ);
     rig.add(payload);
     group.add(rig);
@@ -642,9 +703,15 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'bouncing_bumper') {
-    const mat = obs.kind === 'inflatable' ? MATS.inflatable : MATS.bumper;
+    const mat = obs.kind === 'inflatable' ? MATS.hazardOrange : MATS.bumper;
     const mesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(obs.radius, 12, 10)), mat);
     mesh.scale.set(1, 0.78, 1);
+    const dangerHalo = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(obs.radius * 0.92, 0.16, 7, 18)),
+      MATS.warning
+    );
+    dangerHalo.rotation.x = Math.PI / 2;
+    mesh.add(dangerHalo);
     group.add(mesh);
 
     updaters.push({
@@ -688,15 +755,19 @@ function buildObstacleVisual(
   if (obs.type === 'mine') {
     const mineGroup = new THREE.Group();
     const sphere = new THREE.Mesh(
-      trackGeo(new THREE.IcosahedronGeometry(obs.radius * 0.75, 0)),
+      trackGeo(new THREE.IcosahedronGeometry(obs.radius * 0.78, 0)),
       MATS.mineBody
     );
     const spike = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(obs.radius * 0.32, 7, 7)),
+      trackGeo(new THREE.SphereGeometry(obs.radius * 0.36, 7, 7)),
       MATS.mineSpike
     );
-    spike.position.y = obs.radius * 0.75;
-    mineGroup.add(sphere, spike);
+    spike.position.y = obs.radius * 0.78;
+    const haloGeo = trackGeo(new THREE.RingGeometry(obs.radius * 0.85, obs.radius * 1.18, 20));
+    haloGeo.rotateX(-Math.PI / 2);
+    const halo = new THREE.Mesh(haloGeo, MATS.hazardGlow);
+    halo.position.y = -0.22;
+    mineGroup.add(sphere, spike, halo);
     group.add(mineGroup);
 
     updaters.push({
