@@ -1,0 +1,15 @@
+{
+  "appId": "com.farttogether.app",
+  "appName": "Fart Together",
+  "webDir": "dist/client",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "capacitor"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true
+    }
+  }
+}

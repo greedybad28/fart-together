@@ -14,10 +14,26 @@ const MIME_TYPES: Record<string, string> = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon'
 };
+
+function isLocalOrPrivateHost(hostname: string): boolean {
+  if (!hostname || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') {
+    return true;
+  }
+  if (/^10\./.test(hostname) || /^192\.168\./.test(hostname)) {
+    return true;
+  }
+  const m = hostname.match(/^172\.(\d+)\./);
+  if (m) {
+    const oct = Number(m[1]);
+    if (oct >= 16 && oct <= 31) return true;
+  }
+  return false;
+}
 
 export interface RunningServer {
   httpServer: http.Server;
@@ -37,16 +53,31 @@ export async function createAppServer(options?: {
   host?: string;
   clientDir?: string;
   quiet?: boolean;
+  publicUrl?: string;
+  corsOrigin?: string;
   gameOptions?: GameServerOptions;
 }): Promise<RunningServer> {
   const port = options?.port ?? Number(process.env.PORT ?? DEFAULT_PORT);
-  const host = options?.host ?? '0.0.0.0';
+  const host = options?.host ?? process.env.HOST ?? '0.0.0.0';
   const clientDir = path.resolve(options?.clientDir ?? resolveDefaultClientDir());
+  const configuredPublicUrl = (options?.publicUrl ?? process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
+  const configuredCorsOrigin = options?.corsOrigin ?? process.env.CORS_ORIGIN ?? '';
 
   let actualPort = port;
 
   const httpServer = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+    if (configuredCorsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', configuredCorsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
 
     if (reqUrl.pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -72,8 +103,22 @@ export async function createAppServer(options?: {
     }
 
     if (reqUrl.pathname === '/api/join-info') {
+      const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
+      const forwardedHost = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0].trim();
+      const hostname = forwardedHost.split(':')[0] ?? '';
+
+      let publicUrl = configuredPublicUrl;
+      if (!publicUrl && forwardedHost && !isLocalOrPrivateHost(hostname)) {
+        const proto = forwardedProto || 'https';
+        publicUrl = `${proto}://${forwardedHost}`;
+      }
+
       const lanIps = getLanIPv4Addresses();
-      const lanUrls = lanIps.map((ip) => `http://${ip}:${actualPort}`);
+      const lanUrls = publicUrl
+        ? [publicUrl]
+        : lanIps.map((ip) => `http://${ip}:${actualPort}`);
+      const localUrl = publicUrl || `http://localhost:${actualPort}`;
+
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store'
@@ -82,8 +127,9 @@ export async function createAppServer(options?: {
         JSON.stringify({
           port: actualPort,
           maxPlayers: MAX_PLAYERS,
+          publicUrl: publicUrl || undefined,
           lanUrls,
-          localUrl: `http://localhost:${actualPort}`
+          localUrl
         })
       );
       return;
@@ -125,8 +171,11 @@ export async function createAppServer(options?: {
       const content = await fs.readFile(filePath);
       const ext = path.extname(filePath).toLowerCase();
       const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-      const cacheControl =
-        ext === '.html' ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable';
+      const noCache =
+        ext === '.html' || ext === '.webmanifest' || relativePath === 'sw.js';
+      const cacheControl = noCache
+        ? 'no-cache, no-store, must-revalidate'
+        : 'public, max-age=31536000, immutable';
 
       res.writeHead(200, {
         'Content-Type': contentType,
@@ -164,30 +213,36 @@ export async function createAppServer(options?: {
 
   if (!options?.quiet) {
     const lanIps = getLanIPv4Addresses();
+    const isProd = process.env.NODE_ENV === 'production';
+    const skipTerminalQr = isProd || process.env.DISABLE_TERMINAL_QR === '1';
+
     console.log('');
-    console.log(`Fart Together LAN Server running on ${host}:${actualPort}`);
-    console.log(`  Local:   http://localhost:${actualPort}`);
-    if (lanIps.length > 0) {
+    console.log(`Fart Together Server running on ${host}:${actualPort}`);
+    if (configuredPublicUrl) {
+      console.log(`  Public:  ${configuredPublicUrl}`);
+    } else {
+      console.log(`  Local:   http://localhost:${actualPort}`);
       for (const ip of lanIps) {
         console.log(`  LAN:     http://${ip}:${actualPort}`);
       }
-    } else {
-      console.log('  LAN:     No external IPv4 interface detected');
     }
     console.log(`  WS Path: ${WS_PATH} | Max Players: ${MAX_PLAYERS} | Tick Rate: ${TICK_RATE} Hz`);
 
-    const primaryJoinUrl =
-      lanIps.length > 0 ? `http://${lanIps[0]}:${actualPort}` : `http://localhost:${actualPort}`;
-    try {
-      const qrTerminal = await QRCode.toString(primaryJoinUrl, {
-        type: 'terminal',
-        small: true
-      });
-      console.log('');
-      console.log(`Scan on mobile (${primaryJoinUrl}):`);
-      console.log(qrTerminal);
-    } catch {
-      // Non-fatal if terminal QR generation fails
+    if (!skipTerminalQr) {
+      const primaryJoinUrl =
+        configuredPublicUrl ||
+        (lanIps.length > 0 ? `http://${lanIps[0]}:${actualPort}` : `http://localhost:${actualPort}`);
+      try {
+        const qrTerminal = await QRCode.toString(primaryJoinUrl, {
+          type: 'terminal',
+          small: true
+        });
+        console.log('');
+        console.log(`Scan on mobile (${primaryJoinUrl}):`);
+        console.log(qrTerminal);
+      } catch {
+        // Non-fatal if terminal QR generation fails
+      }
     }
   }
 

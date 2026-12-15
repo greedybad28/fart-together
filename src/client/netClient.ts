@@ -1,4 +1,5 @@
-import { BuoySkinId, PING_INTERVAL_MS, WS_PATH } from '../shared/constants.js';
+import { BuoySkinId, PING_INTERVAL_MS } from '../shared/constants.js';
+import { getWebSocketUrl } from './config.js';
 import {
   ClientMessage,
   LobbySettings,
@@ -40,8 +41,7 @@ export class NetClient {
     this.disconnect();
     this.intentionalClose = false;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}${WS_PATH}`;
+    const url = getWebSocketUrl();
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -90,7 +90,7 @@ export class NetClient {
         this.ws = null;
       }
       if (!this.intentionalClose) {
-        this.callbacks.onDisconnect(event.reason || 'Lost connection to the LAN server.');
+        this.callbacks.onDisconnect(event.reason || 'Lost connection to the game server.');
       }
     });
 

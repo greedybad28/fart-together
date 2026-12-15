@@ -8,7 +8,12 @@
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Fart Together" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <title>Fart Together — Cliffhanger</title>
   </head>
   <body>
@@ -52,6 +57,7 @@
         <div id="top-actions">
           <button id="restart-btn" class="pill-btn" type="button" hidden>Restart</button>
           <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
+          <button id="fullscreen-race-btn" class="pill-btn" type="button" hidden>Full</button>
           <button id="debug-toggle-btn" class="pill-btn" type="button">Debug</button>
           <button id="settings-race-btn" class="pill-btn" type="button">Settings</button>
           <button id="open-qr-race-btn" class="pill-btn pill-btn-accent" type="button">Invite</button>
@@ -106,9 +112,15 @@
         <div class="menu-header">
           <div>
             <h1 class="game-title">FART TOGETHER</h1>
-            <p class="tagline">Cliffhanger Canyon • LAN Party Co-op</p>
+            <p class="tagline">Cliffhanger Canyon • Online &amp; LAN Party</p>
           </div>
           <div class="menu-header-btns">
+            <button id="install-app-btn" type="button" class="cartoon-btn btn-green" hidden>
+              Install App
+            </button>
+            <button id="fullscreen-menu-btn" type="button" class="cartoon-btn btn-amber" hidden>
+              Fullscreen
+            </button>
             <button id="howto-btn" type="button" class="cartoon-btn btn-sky">How to Play</button>
             <button id="menu-settings-btn" type="button" class="cartoon-btn btn-slate">Settings</button>
           </div>
@@ -403,12 +415,15 @@
       <div class="cartoon-panel modal-card compact-modal">
         <div class="box-header-row">
           <div>
-            <h2 class="section-heading">Invite Friends on Wi-Fi</h2>
+            <h2 class="section-heading">Invite Friends</h2>
             <p class="subtitle-text">Scan QR or enter Room Code <strong id="qr-room-code">----</strong></p>
           </div>
           <button id="close-qr-btn" type="button" class="mini-btn">Close</button>
         </div>
-        <div id="qr-svg-container" aria-label="LAN Join QR Code"></div>
+        <div id="qr-svg-container" aria-label="Party Join QR Code"></div>
+        <button id="copy-invite-btn" type="button" class="cartoon-btn btn-blue">
+          Copy Invite Link
+        </button>
         <div id="qr-url-list" class="url-list"></div>
       </div>
     </div>
@@ -429,7 +444,7 @@
       <div class="cartoon-panel modal-card compact-modal">
         <h2 id="disconnect-title" class="section-heading">Connection Lost</h2>
         <p id="disconnect-reason" class="subtitle-text">
-          Trying to reconnect to the local game server...
+          Trying to reconnect to the game server...
         </p>
         <div class="modal-btn-row">
           <button id="disconnect-menu-btn" type="button" class="cartoon-btn btn-slate">

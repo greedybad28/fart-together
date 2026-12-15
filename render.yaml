@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: fart-together
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/src/server/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DISABLE_TERMINAL_QR
+        value: "1"
+      - key: CORS_ORIGIN
+        value: "*"

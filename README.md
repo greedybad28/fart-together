@@ -4,7 +4,8 @@ A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friend
 
 ## Features
 
-- **Main Menu & LAN Lobbies**: Create or join lobbies via 4-character room codes, `?room=CODE` links, live Active LAN Lobbies list, or offline QR codes.
+- **Main Menu & Online/LAN Lobbies**: Create or join lobbies via 4-character room codes, `?room=CODE` links, live Active Lobbies list, or QR/copyable invite links over Wi-Fi or the internet.
+- **PWA & Mobile-Ready**: Installable Progressive Web App (`manifest.webmanifest`, PNG icons, `/sw.js` app-shell cache), fullscreen & landscape support, scroll/pinch-zoom lock, safe-area HUD layout, plus ready-to-use `Dockerfile`, `render.yaml`, and `capacitor.config.json` (see [DEPLOYMENT.md](file:///Users/apple/Desktop/fart/docs/DEPLOYMENT.md)).
 - **Player Customization & 6 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 6 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Crispy Vada`, `Toxic Tube`, `Captain Ring`).
 - **Phone-First Camera, Screen Labels & Touch Controls**: Aspect-normalized chase camera keeps the buoy at ~29–31% of smartphone screen width (group ~39–41%), paired with crisp `18–22px` screen-space player names, `126px` virtual joystick, `108px` `FART` button, and live heart damage flash.
 - **Dynamic Host Transfer & Migration**: Manual host transfer (`⋮` -> **Make Host**) with confirmation, plus automatic host migration after a 5-second disconnect grace window to the longest-connected player without interrupting the race.

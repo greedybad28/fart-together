@@ -538,3 +538,49 @@ test('authoritative server obstacle damage: 3 shared lives, forceful knockback, 
     await running.close();
   }
 });
+
+test('serves PWA manifest, icons, uncached service worker, and cloud proxy/CORS join info', async () => {
+  const running = await createAppServer({
+    port: 0,
+    host: '127.0.0.1',
+    quiet: true,
+    corsOrigin: '*'
+  });
+
+  try {
+    const manifestRes = await fetch(`http://127.0.0.1:${running.port}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    assert.match(manifestRes.headers.get('content-type') ?? '', /manifest\+json/);
+    const manifest = (await manifestRes.json()) as {
+      display: string;
+      orientation: string;
+      icons: Array<{ sizes: string; src: string }>;
+    };
+    assert.equal(manifest.display, 'fullscreen');
+    assert.equal(manifest.orientation, 'landscape');
+    assert.ok(manifest.icons.some((i) => i.sizes === '192x192'));
+    assert.ok(manifest.icons.some((i) => i.sizes === '512x512'));
+
+    const swRes = await fetch(`http://127.0.0.1:${running.port}/sw.js`);
+    assert.equal(swRes.status, 200);
+    assert.match(swRes.headers.get('cache-control') ?? '', /no-store/);
+
+    const iconRes = await fetch(`http://127.0.0.1:${running.port}/icons/icon-192.png`);
+    assert.equal(iconRes.status, 200);
+    assert.equal(iconRes.headers.get('content-type'), 'image/png');
+
+    const joinRes = await fetch(`http://127.0.0.1:${running.port}/api/join-info`, {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'fart-together.example.com'
+      }
+    });
+    assert.equal(joinRes.status, 200);
+    assert.equal(joinRes.headers.get('access-control-allow-origin'), '*');
+    const info = (await joinRes.json()) as { publicUrl?: string; lanUrls: string[] };
+    assert.equal(info.publicUrl, 'https://fart-together.example.com');
+    assert.deepEqual(info.lanUrls, ['https://fart-together.example.com']);
+  } finally {
+    await running.close();
+  }
+});

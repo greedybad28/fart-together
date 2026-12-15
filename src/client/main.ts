@@ -23,6 +23,7 @@ import type {
   RaftState
 } from '../shared/protocol.js';
 import { createInitialRaftState, worldToRaftLocal } from '../shared/simulation.js';
+import { getServerHttpOrigin, getShareOrigin, isNativeAppShell } from './config.js';
 import { RemoteInterpolator, RenderablePlayer } from './interpolation.js';
 import { NetClient } from './netClient.js';
 import { LocalPredictor } from './prediction.js';
@@ -54,6 +55,7 @@ const hudDebugNodes = Array.from(document.querySelectorAll('.hud-debug-only')) a
 
 const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const lobbyBtn = document.getElementById('lobby-btn') as HTMLButtonElement;
+const fullscreenRaceBtn = document.getElementById('fullscreen-race-btn') as HTMLButtonElement;
 const debugToggleBtn = document.getElementById('debug-toggle-btn') as HTMLButtonElement;
 const settingsRaceBtn = document.getElementById('settings-race-btn') as HTMLButtonElement;
 const openQrRaceBtn = document.getElementById('open-qr-race-btn') as HTMLButtonElement;
@@ -82,6 +84,8 @@ const refreshLobbiesBtn = document.getElementById('refresh-lobbies-btn') as HTML
 const activeLobbiesList = document.getElementById('active-lobbies-list') as HTMLElement;
 const howtoBtn = document.getElementById('howto-btn') as HTMLButtonElement;
 const menuSettingsBtn = document.getElementById('menu-settings-btn') as HTMLButtonElement;
+const installAppBtn = document.getElementById('install-app-btn') as HTMLButtonElement;
+const fullscreenMenuBtn = document.getElementById('fullscreen-menu-btn') as HTMLButtonElement;
 
 // Lobby elements
 const lobbyTitle = document.getElementById('lobby-title') as HTMLElement;
@@ -150,6 +154,7 @@ const qrOverlay = document.getElementById('qr-overlay') as HTMLElement;
 const closeQrBtn = document.getElementById('close-qr-btn') as HTMLButtonElement;
 const qrRoomCodeEl = document.getElementById('qr-room-code') as HTMLElement;
 const qrSvgContainer = document.getElementById('qr-svg-container') as HTMLElement;
+const copyInviteBtn = document.getElementById('copy-invite-btn') as HTMLButtonElement;
 const qrUrlList = document.getElementById('qr-url-list') as HTMLElement;
 
 const rotateOverlay = document.getElementById('rotate-overlay') as HTMLElement;
@@ -363,6 +368,92 @@ window.addEventListener('keyup', (event) => {
 window.addEventListener('blur', clearAllInputs);
 window.addEventListener('pagehide', clearAllInputs);
 
+// Lock down mobile pinch-zoom, double-tap zoom, and context menus outside text fields
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+document.addEventListener('gesturechange', (e) => e.preventDefault());
+document.addEventListener('gestureend', (e) => e.preventDefault());
+document.addEventListener('contextmenu', (e) => {
+  if (!isTypingInField()) e.preventDefault();
+});
+
+// PWA Service Worker registration (skip inside native Capacitor WebView shell)
+if (!isNativeAppShell() && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}
+
+// PWA Install prompt + Fullscreen & Landscape orientation lock helpers
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e as BeforeInstallPromptEvent;
+  installAppBtn.hidden = false;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  installAppBtn.hidden = true;
+  showToast('Fart Together installed!');
+});
+
+installAppBtn.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  installAppBtn.hidden = true;
+});
+
+function isStandaloneMode(): boolean {
+  return (
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches ||
+    Boolean((navigator as { standalone?: boolean }).standalone) ||
+    isNativeAppShell()
+  );
+}
+
+function updateFullscreenButtons(): void {
+  const canFullscreen =
+    Boolean(document.fullscreenEnabled) &&
+    typeof document.documentElement.requestFullscreen === 'function' &&
+    !isNativeAppShell();
+  const isFs = Boolean(document.fullscreenElement);
+  fullscreenMenuBtn.hidden = !canFullscreen || isStandaloneMode();
+  fullscreenRaceBtn.hidden = !canFullscreen || isStandaloneMode();
+  fullscreenMenuBtn.textContent = isFs ? 'Exit Full' : 'Fullscreen';
+  fullscreenRaceBtn.textContent = isFs ? 'Exit' : 'Full';
+}
+
+async function toggleFullscreenLandscape(): Promise<void> {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+      const orient = screen.orientation as { lock?: (o: string) => Promise<void> } | undefined;
+      if (orient?.lock) {
+        await orient.lock('landscape').catch(() => undefined);
+      }
+    } else {
+      await document.exitFullscreen();
+    }
+  } catch {
+    // Graceful no-op when gesture/browser blocks fullscreen
+  } finally {
+    updateFullscreenButtons();
+  }
+}
+
+fullscreenMenuBtn.addEventListener('click', () => void toggleFullscreenLandscape());
+fullscreenRaceBtn.addEventListener('click', () => void toggleFullscreenLandscape());
+document.addEventListener('fullscreenchange', updateFullscreenButtons);
+updateFullscreenButtons();
+
 function checkOrientationPrompt(): void {
   const isTouchDevice =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
@@ -555,6 +646,8 @@ confirmHostBtn.addEventListener('click', () => {
 });
 
 // Invite QR Modal
+let primaryInviteUrl = window.location.origin;
+
 async function openQrModal(): Promise<void> {
   qrOverlay.hidden = false;
   qrRoomCodeEl.textContent = currentRoomCode || '----';
@@ -562,23 +655,42 @@ async function openQrModal(): Promise<void> {
   qrUrlList.innerHTML = '';
 
   const roomSuffix = currentRoomCode ? `/?room=${currentRoomCode}` : '/';
-  let joinUrl = `${window.location.origin}${roomSuffix}`;
+  const shareOrigin = getShareOrigin();
+  let joinUrl = `${shareOrigin}${roomSuffix}`;
   let urls: string[] = [joinUrl];
 
   try {
-    const res = await fetch('/api/join-info', { cache: 'no-store' });
+    const res = await fetch(`${getServerHttpOrigin()}/api/join-info`, { cache: 'no-store' });
     if (res.ok) {
-      const info = (await res.json()) as { lanUrls?: string[]; localUrl?: string };
-      if (info.lanUrls && info.lanUrls.length > 0) {
+      const info = (await res.json()) as {
+        publicUrl?: string;
+        lanUrls?: string[];
+        localUrl?: string;
+      };
+      if (info.publicUrl) {
+        joinUrl = `${info.publicUrl}${roomSuffix}`;
+        urls = [joinUrl];
+      } else if (
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1' &&
+        !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(window.location.hostname) &&
+        !isNativeAppShell()
+      ) {
+        joinUrl = `${shareOrigin}${roomSuffix}`;
+        urls = [joinUrl];
+      } else if (info.lanUrls && info.lanUrls.length > 0) {
         urls = info.lanUrls.map((u) => `${u}${roomSuffix}`);
         joinUrl = urls[0];
       } else if (info.localUrl) {
         urls = [`${info.localUrl}${roomSuffix}`];
+        joinUrl = urls[0];
       }
     }
   } catch {
-    // Fallback
+    // Fallback to client shareOrigin
   }
+
+  primaryInviteUrl = joinUrl;
 
   try {
     const svgString = await QRCode.toString(joinUrl, {
@@ -598,6 +710,19 @@ async function openQrModal(): Promise<void> {
     qrUrlList.appendChild(pill);
   }
 }
+
+copyInviteBtn.addEventListener('click', async () => {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(primaryInviteUrl);
+      showToast('Invite link copied!');
+      return;
+    }
+  } catch {
+    // Fall through to manual copy message
+  }
+  showToast(primaryInviteUrl);
+});
 
 lobbyInviteBtn.addEventListener('click', () => void openQrModal());
 openQrRaceBtn.addEventListener('click', () => void openQrModal());
@@ -1136,7 +1261,7 @@ const netClient = new NetClient({
 
     disconnectTitle.textContent = document.hidden ? 'Paused in Background' : 'Connection Lost';
     disconnectReason.textContent =
-      'Lost connection to the LAN server. Attempting automatic reconnection...';
+      'Lost connection to the game server. Attempting automatic reconnection...';
     disconnectOverlay.hidden = false;
     scheduleAutoReconnect();
   }
