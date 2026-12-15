@@ -156,9 +156,9 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       // S11: Floating barrels (safe to nudge)
       { id: 'ch-s11-bar1', type: 'drifting_circle', kind: 'barrel', startX: -22, endX: -2, y: 8, z: -654, radius: 1.4, speed: 0.22, phase: 0.1, dangerous: false },
       { id: 'ch-s11-bar2', type: 'drifting_circle', kind: 'barrel', startX: 2, endX: -18, y: 8, z: -676, radius: 1.4, speed: 0.24, phase: 0.5, dangerous: false },
-      // S12: Cliffside hairpin turn rocks (ordinary non-lethal cliff outcrops)
-      { id: 'ch-s12-rock1', type: 'static_circle', kind: 'cliff', x: 26.8, y: 8, z: -726, radius: 1.5, dangerous: false },
-      { id: 'ch-s12-rock2', type: 'static_circle', kind: 'cliff', x: 11.5, y: 8, z: -782, radius: 1.5, dangerous: false },
+      // S12: Cliffside hairpin turn rocks
+      { id: 'ch-s12-rock1', type: 'static_circle', kind: 'rock', x: 26.8, y: 8, z: -726, radius: 1.5, dangerous: true },
+      { id: 'ch-s12-rock2', type: 'static_circle', kind: 'rock', x: 11.5, y: 8, z: -782, radius: 1.5, dangerous: true },
       // S13: Whirlpool chamber
       { id: 'ch-s13-whirl', type: 'whirlpool', kind: 'whirlpool', x: -12, y: 8, z: -855, radius: 10.5, pullForce: 95, swirlForce: 145, swirlDir: 1 },
       // S14: Moving barriers

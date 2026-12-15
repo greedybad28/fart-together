@@ -16,6 +16,7 @@ import {
   TICK_RATE
 } from '../shared/constants.js';
 import { DEFAULT_MAP_ID, GameMapDef, MapId, getMapById } from '../shared/maps.js';
+import type { CollisionOutcome } from '../shared/obstacles.js';
 import {
   EMPTY_INPUT,
   InputState,
@@ -363,34 +364,13 @@ export class GameServer {
       if (room.phase === 'racing') {
         room.distanceTravelled += Math.hypot(room.raft.x - prevX, room.raft.z - prevZ);
         room.invulnerableMs = Math.max(0, room.invulnerableMs - FIXED_DT * 1000);
+        if (room.invulnerableMs < 0.05) {
+          room.invulnerableMs = 0;
+        }
 
-        if (
-          room.settings.damageEnabled &&
-          outcome.hitDamage &&
-          room.invulnerableMs <= 0 &&
-          room.lives > 0
-        ) {
-          room.lives = Math.max(0, room.lives - 1);
-          room.invulnerableMs = COLLISION_INVULN_MS;
-
-          const culprit = this.attributeCollisionToPlayer(room, outcome.impactPoint);
-          if (culprit) {
-            culprit.collisionCount += 1;
-          }
-
-          const culpritLabel = culprit ? `${culprit.name} crashed into an obstacle!` : 'Obstacle hit!';
-          this.broadcastNotification(
-            room,
-            'life_lost',
-            `${culpritLabel} ${room.lives} ${room.lives === 1 ? 'life' : 'lives'} left`
-          );
-
-          if (room.lives <= 0) {
-            room.phase = 'gameover';
-            room.raceResult = 'lost';
-            room.finishTimeMs = nowMs - room.matchStartTimeMs;
-            continue;
-          }
+        const triggeredGameOver = this.applyCentralizedObstacleDamage(room, outcome, nowMs);
+        if (triggeredGameOver) {
+          continue;
         }
 
         if (room.checkpointIndex < map.checkpoints.length) {
@@ -410,6 +390,45 @@ export class GameServer {
         }
       }
     }
+  }
+
+  /**
+   * Centralized authoritative server handler for obstacle damage.
+   * Deduces exactly 1 shared life per cooldown window, prevents duplicate/rapid drains,
+   * and triggers team Game Over immediately when shared lives reach 0.
+   */
+  private applyCentralizedObstacleDamage(
+    room: LobbyRoom,
+    outcome: CollisionOutcome,
+    nowMs: number
+  ): boolean {
+    if (!outcome.hitDamage || room.invulnerableMs > 0 || room.lives <= 0) {
+      return false;
+    }
+
+    room.lives = Math.max(0, room.lives - 1);
+    room.invulnerableMs = COLLISION_INVULN_MS;
+
+    const culprit = this.attributeCollisionToPlayer(room, outcome.impactPoint);
+    if (culprit) {
+      culprit.collisionCount += 1;
+    }
+
+    const culpritLabel = culprit ? `${culprit.name} hit an obstacle!` : 'Obstacle hit!';
+    this.broadcastNotification(
+      room,
+      'life_lost',
+      `${culpritLabel} ${room.lives} ${room.lives === 1 ? 'life' : 'lives'} left`
+    );
+
+    if (room.lives <= 0) {
+      room.phase = 'gameover';
+      room.raceResult = 'lost';
+      room.finishTimeMs = nowMs - room.matchStartTimeMs;
+      return true;
+    }
+
+    return false;
   }
 
   private attributeCollisionToPlayer(

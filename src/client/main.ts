@@ -670,9 +670,9 @@ function renderLobbyUI(): void {
 
   skinHostHint.textContent = isHost ? '(Host)' : '(Host selects)';
   hostSettingsBox.style.opacity = isHost ? '1' : '0.7';
-  settingDamageChk.disabled = !isHost;
+  settingDamageChk.disabled = true;
   settingLivesSel.disabled = !isHost;
-  settingDamageChk.checked = lobbySettings.damageEnabled;
+  settingDamageChk.checked = true;
   settingLivesSel.value = String(lobbySettings.livesMax);
 
   if (me) {
@@ -1061,6 +1061,8 @@ const netClient = new NetClient({
     maxLives = msg.maxLives;
     invulnerableMs = msg.invulnerableMs;
     if (msg.lives < prevLives && (msg.phase === 'racing' || msg.phase === 'gameover')) {
+      hudLives.textContent =
+        '♥'.repeat(Math.max(0, sharedLives)) + '♡'.repeat(Math.max(0, maxLives - sharedLives));
       triggerDamageFeedback();
     }
     countdownMs = msg.countdownMs;

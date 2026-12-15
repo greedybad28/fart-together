@@ -3,15 +3,18 @@ import test from 'node:test';
 import { LocalPredictor } from '../src/client/prediction.js';
 import {
   BUOY_RING_RADIUS,
+  COLLISION_INVULN_MS,
   COMBINED_BUOY_RADIUS,
   EFFECTIVE_BUOY_DIAMETER,
   FIXED_DT,
+  MIN_OBSTACLE_KNOCKBACK_SPEED,
   PLAYER_PHYSICS,
   RAFT
 } from '../src/shared/constants.js';
 import { GAME_MAPS, getMapById } from '../src/shared/maps.js';
 import { validateMap } from '../src/shared/mapValidator.js';
 import {
+  ObstacleDef,
   computeObstacleForces,
   evaluateBouncingBumper,
   evaluateDriftingCircle,
@@ -21,8 +24,9 @@ import {
   evaluateRotatingBar,
   evaluateSwingingPendulum,
   evaluateTimedGate,
-  isDangerousObstacle,
-  resolveObstacleCollisions
+  isCollidableObstacle,
+  resolveObstacleCollisions,
+  resolveObstacleCollisionsDetailed
 } from '../src/shared/obstacles.js';
 import { type PlayerNetState } from '../src/shared/protocol.js';
 import { computePolylineLength, sampleRiverCorridors } from '../src/shared/river.js';
@@ -343,20 +347,8 @@ test('Cliffhanger passes automated map validation with zero impossible obstacles
   }
 });
 
-test('ordinary cliffs, boulders, and river boundaries never consume shared lives', () => {
+test('river boundaries and canyon walls never consume shared lives', () => {
   const map = getMapById('cliffhanger');
-  const rock = map.obstacles.find((o) => o.type === 'static_circle' && !isDangerousObstacle(o));
-  assert.ok(rock && rock.type === 'static_circle');
-
-  const hitRock = {
-    ...createInitialRaftState(),
-    x: rock.x,
-    y: rock.y ?? 18,
-    z: rock.z + RAFT.radius + rock.radius - 0.35,
-    vz: -8
-  };
-  const rockOutcome = stepRaftPhysicsDetailed(hitRock, [], FIXED_DT, map);
-  assert.equal(rockOutcome.hitDamage, false);
 
   const hitBank = {
     ...createInitialRaftState(),
@@ -368,6 +360,218 @@ test('ordinary cliffs, boulders, and river boundaries never consume shared lives
   const bankOutcome = stepRaftPhysicsDetailed(hitBank, [], FIXED_DT, map);
   assert.equal(bankOutcome.hitDamage, false);
   assert.ok(bankOutcome.raft.x < 11.2);
+
+  const hitStartWall = {
+    ...createInitialRaftState(),
+    x: 0,
+    y: 18,
+    z: map.startZ + 16,
+    vz: 8
+  };
+  const startWallOutcome = stepRaftPhysicsDetailed(hitStartWall, [], FIXED_DT, map);
+  assert.equal(startWallOutcome.hitDamage, false);
+});
+
+test('every obstacle type and every Cliffhanger obstacle triggers centralized damage, knockback, and attached-player touch', () => {
+  assert.equal(COLLISION_INVULN_MS, 1000);
+
+  const syntheticByType: { label: string; obs: ObstacleDef; raftX: number; raftZ: number; time?: number }[] = [
+    {
+      label: 'static_box',
+      obs: { id: 't-sbox', type: 'static_box', kind: 'shipwreck', x: 0, z: -20, width: 4, depth: 3 },
+      raftX: 0,
+      raftZ: -17
+    },
+    {
+      label: 'static_circle',
+      obs: { id: 't-scirc', type: 'static_circle', kind: 'rock', x: 0, z: -20, radius: 1.5 },
+      raftX: 0,
+      raftZ: -16
+    },
+    {
+      label: 'archway',
+      obs: { id: 't-arch', type: 'archway', kind: 'skull_cave', x: 0, z: -20, openingWidth: 10, pillarWidth: 3, depth: 3 },
+      raftX: 6.5,
+      raftZ: -17
+    },
+    {
+      label: 'rotating_bar',
+      obs: { id: 't-rbar', type: 'rotating_bar', kind: 'log', x: 0, z: -20, length: 8, thickness: 1.2, speed: 1, phase: 0 },
+      raftX: 2.5,
+      raftZ: -17.5
+    },
+    {
+      label: 'moving_box',
+      obs: { id: 't-mbox', type: 'moving_box', kind: 'log', x: 0, z: -20, width: 5, depth: 1.6, ampX: 4, ampZ: 0, speed: 1 },
+      raftX: 0,
+      raftZ: -17
+    },
+    {
+      label: 'swinging_pendulum',
+      obs: { id: 't-pend', type: 'swinging_pendulum', kind: 'hammer', pivotX: 0, pivotZ: -20, armLength: 8, maxAngle: 0.8, speed: 1, radius: 1.5, phase: 0 },
+      raftX: 0,
+      raftZ: -16
+    },
+    {
+      label: 'drifting_circle',
+      obs: { id: 't-drift', type: 'drifting_circle', kind: 'barrel', startX: -4, endX: 4, z: -20, radius: 1.4, speed: 0.2, phase: 0.5 },
+      raftX: 0,
+      raftZ: -16.2
+    },
+    {
+      label: 'timed_gate',
+      obs: { id: 't-gate', type: 'timed_gate', kind: 'bamboo_gate', x: 0, z: -20, maxGap: 11, leafWidth: 7, depth: 1.5, period: 4, phase: -Math.PI / 2 },
+      raftX: 0,
+      raftZ: -17
+    },
+    {
+      label: 'bouncing_bumper',
+      obs: { id: 't-bump', type: 'bouncing_bumper', kind: 'inflatable', x: 0, z: -20, radius: 1.5, bounceSpeed: 9.5 },
+      raftX: 0,
+      raftZ: -16
+    },
+    {
+      label: 'falling_rock',
+      obs: { id: 't-frock', type: 'falling_rock', kind: 'falling_rock', x: 0, z: -20, radius: 1.5, period: 4, phase: 3.2 },
+      raftX: 0,
+      raftZ: -16
+    },
+    {
+      label: 'mine',
+      obs: { id: 't-mine', type: 'mine', kind: 'mine', x: 0, z: -20, radius: 1.3, knockbackSpeed: 10 },
+      raftX: 0,
+      raftZ: -16
+    }
+  ];
+
+  // Test every single obstacle type with gentle zero-speed contact + forceful knockback
+  for (const tc of syntheticByType) {
+    const startRaft = {
+      ...createInitialRaftState(),
+      x: tc.raftX,
+      y: 0,
+      z: tc.raftZ,
+      vx: 0,
+      vz: 0,
+      time: tc.time ?? 0
+    };
+    const out = resolveObstacleCollisionsDetailed(startRaft, [tc.obs], 0);
+    assert.equal(out.hitDamage, true, `${tc.label} failed to trigger hitDamage`);
+    assert.equal(out.hitObstacleId, tc.obs.id, `${tc.label} did not report hitObstacleId`);
+    const knockSpeed = Math.hypot(out.raft.vx, out.raft.vz);
+    assert.ok(
+      knockSpeed >= MIN_OBSTACLE_KNOCKBACK_SPEED - 0.05,
+      `${tc.label} knockback speed ${knockSpeed.toFixed(2)} < ${MIN_OBSTACLE_KNOCKBACK_SPEED}`
+    );
+  }
+
+  // Verify touching an obstacle ONLY with an attached swimmer's outer body triggers damage + knockback
+  const swimmerOnlyObstacle: ObstacleDef = {
+    id: 'swimmer-edge-rock',
+    type: 'static_circle',
+    kind: 'rock',
+    x: 4.13,
+    z: 0,
+    radius: 0.7
+  };
+  const centerOnlyOutcome = resolveObstacleCollisionsDetailed(
+    { ...createInitialRaftState(), y: 0, z: 0 },
+    [swimmerOnlyObstacle],
+    0
+  );
+  assert.equal(centerOnlyOutcome.hitDamage, false, 'Gap should clear bare buoy radius before attaching swimmer');
+
+  const swimmerTouchingOutcome = resolveObstacleCollisionsDetailed(
+    { ...createInitialRaftState(), y: 0, z: 0 },
+    [swimmerOnlyObstacle],
+    0,
+    undefined,
+    [{ localX: RAFT.gripRadius, localZ: 0 }]
+  );
+  assert.equal(swimmerTouchingOutcome.hitDamage, true, 'Attached swimmer touching obstacle must deduct a life');
+  assert.ok(swimmerTouchingOutcome.raft.vx < -MIN_OBSTACLE_KNOCKBACK_SPEED + 0.5);
+
+  // Audit EVERY collidable obstacle in Cliffhanger
+  for (const map of GAME_MAPS) {
+    for (const obs of map.obstacles) {
+      if (!isCollidableObstacle(obs)) continue;
+      let testX = 0;
+      let testY = 0;
+      let testZ = 0;
+      let testTime = 0;
+
+      if (obs.type === 'static_circle') {
+        testX = obs.x;
+        testY = obs.y ?? 0;
+        testZ = obs.z + RAFT.radius + obs.radius - 0.3;
+      } else if (obs.type === 'static_box') {
+        testX = obs.x;
+        testY = obs.y ?? 0;
+        testZ = obs.z + RAFT.radius + obs.depth * 0.5 - 0.3;
+      } else if (obs.type === 'archway') {
+        const halfOpen = obs.openingWidth * 0.5;
+        const offset = halfOpen + obs.pillarWidth * 0.5;
+        const angle = obs.angle ?? 0;
+        testX = obs.x + offset * Math.cos(angle);
+        testY = obs.y ?? 0;
+        testZ = obs.z - offset * Math.sin(angle) + RAFT.radius + obs.depth * 0.5 - 0.3;
+      } else if (obs.type === 'rotating_bar') {
+        const b = evaluateRotatingBar(obs, 0);
+        testX = b.x;
+        testY = obs.y ?? 0;
+        testZ = b.z + RAFT.radius + 0.3;
+      } else if (obs.type === 'moving_box') {
+        const b = evaluateMovingBox(obs, 0);
+        testX = b.x;
+        testY = obs.y ?? 0;
+        testZ = b.z + RAFT.radius + b.depth * 0.5 - 0.3;
+      } else if (obs.type === 'swinging_pendulum') {
+        const c = evaluateSwingingPendulum(obs, 0);
+        testX = c.x;
+        testY = obs.pivotY ?? 0;
+        testZ = c.z + RAFT.radius + c.radius - 0.3;
+      } else if (obs.type === 'drifting_circle') {
+        const c = evaluateDriftingCircle(obs, 0);
+        testX = c.x;
+        testY = obs.y ?? 0;
+        testZ = c.z + RAFT.radius + c.radius - 0.3;
+      } else if (obs.type === 'timed_gate') {
+        // Choose closed phase instant
+        testTime = ((3 * Math.PI) / 2 - (obs.phase ?? 0)) / ((Math.PI * 2) / obs.period);
+        const g = evaluateTimedGate(obs, testTime);
+        testX = g.leftBox.x;
+        testY = obs.y ?? 0;
+        testZ = g.leftBox.z + RAFT.radius + obs.depth * 0.5 - 0.3;
+      } else if (obs.type === 'bouncing_bumper') {
+        const c = evaluateBouncingBumper(obs, 0);
+        testX = c.x;
+        testY = obs.y ?? 0;
+        testZ = c.z + RAFT.radius + c.radius - 0.3;
+      } else if (obs.type === 'mine') {
+        const c = evaluateMine(obs, 0);
+        testX = c.x;
+        testY = obs.y ?? 0;
+        testZ = c.z + RAFT.radius + c.radius - 0.3;
+      } else if (obs.type === 'falling_rock') {
+        testTime = 0.8 * obs.period - (obs.phase ?? 0);
+        const c = evaluateFallingRock(obs, testTime);
+        testX = c.x;
+        testY = obs.y ?? 0;
+        testZ = c.z + RAFT.radius + c.radius - 0.3;
+      }
+
+      const out = resolveObstacleCollisionsDetailed(
+        { ...createInitialRaftState(), x: testX, y: testY, z: testZ, time: testTime },
+        [obs],
+        testY
+      );
+      assert.equal(out.hitDamage, true, `Map obstacle ${obs.id} (${obs.type}) failed to damage buoy`);
+      assert.ok(
+        Math.hypot(out.raft.vx, out.raft.vz) >= MIN_OBSTACLE_KNOCKBACK_SPEED - 0.05,
+        `Map obstacle ${obs.id} (${obs.type}) did not forcefully knock buoy away`
+      );
+    }
+  }
 });
 
 test('physics-based full traversal across Cliffhanger succeeds for 2, 3, and 8 players', () => {

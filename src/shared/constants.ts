@@ -6,8 +6,9 @@ export const DEFAULT_PORT = 3000;
 export const WS_PATH = '/ws';
 
 export const SHARED_LIVES_DEFAULT = 3;
-export const COLLISION_INVULN_MS = 1600;
+export const COLLISION_INVULN_MS = 1000;
 export const DAMAGE_SPEED_THRESHOLD = 2.2;
+export const MIN_OBSTACLE_KNOCKBACK_SPEED = 9.0;
 export const COUNTDOWN_DURATION_MS = 3000;
 export const HOST_MIGRATION_GRACE_MS = 5000;
 

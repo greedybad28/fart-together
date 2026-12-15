@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WebSocket } from 'ws';
-import { MAX_PLAYERS, WS_PATH } from '../src/shared/constants.js';
+import { COLLISION_INVULN_MS, MAX_PLAYERS, MIN_OBSTACLE_KNOCKBACK_SPEED, RAFT, SHARED_LIVES_DEFAULT, WS_PATH } from '../src/shared/constants.js';
+import { getMapById } from '../src/shared/maps.js';
 import type { ServerMessage } from '../src/shared/protocol.js';
 import { createAppServer } from '../src/server/index.js';
 
@@ -369,6 +370,162 @@ test('automatic host migration after grace period, previous host reconnect, simu
     if (backInLobby.type === 'snapshot') {
       // Spectator promoted into lobby party (p3, p1Rejoined, spec = 3 connected players!)
       assert.equal(backInLobby.sectorCount, 3);
+    }
+  } finally {
+    for (const ws of sockets) {
+      try {
+        ws.terminate();
+      } catch {
+        // Ignore cleanup
+      }
+    }
+    await running.close();
+  }
+});
+
+test('authoritative server obstacle damage: 3 shared lives, forceful knockback, 1s cooldown, wall immunity, and Game Over across clients', async () => {
+  assert.equal(SHARED_LIVES_DEFAULT, 3);
+  assert.equal(COLLISION_INVULN_MS, 1000);
+
+  const running = await createAppServer({
+    port: 0,
+    host: '127.0.0.1',
+    quiet: true,
+    gameOptions: { minMatchPlayers: 2 }
+  });
+  const sockets: WebSocket[] = [];
+
+  try {
+    const p1 = await connectClient(running.port, 'dmg_1');
+    const p2 = await connectClient(running.port, 'dmg_2');
+    sockets.push(p1.ws, p2.ws);
+
+    p1.ws.send(
+      JSON.stringify({
+        type: 'create_lobby',
+        lobbyName: 'Damage Sync Test',
+        sessionId: p1.sessionId,
+        customization: makeCust('Crasher1', 0)
+      })
+    );
+    const w1 = await p1.nextMessage((m) => m.type === 'welcome');
+    assert.equal(w1.type, 'welcome');
+    if (w1.type !== 'welcome') return;
+    const roomCode = w1.roomCode;
+
+    p2.ws.send(
+      JSON.stringify({
+        type: 'join_lobby',
+        roomCode,
+        sessionId: p2.sessionId,
+        customization: makeCust('Crasher2', 1)
+      })
+    );
+    await p2.nextMessage((m) => m.type === 'welcome');
+
+    p1.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    p2.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    await p1.nextMessage((m) => m.type === 'snapshot' && m.players.every((p) => p.ready));
+
+    p1.ws.send(JSON.stringify({ type: 'start_match' }));
+    const racingStart = await p2.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'racing',
+      5000
+    );
+    assert.equal(racingStart.type, 'snapshot');
+    if (racingStart.type === 'snapshot') {
+      assert.equal(racingStart.lives, 3);
+    }
+
+    const room = running.gameServer.getRoom(roomCode);
+    assert.ok(room);
+    const map = getMapById(room.mapId);
+    const rock = map.obstacles.find((o) => o.type === 'static_circle')!;
+    const rotLog = map.obstacles.find((o) => o.type === 'rotating_bar')!;
+    const movBox = map.obstacles.find((o) => o.type === 'moving_box')!;
+    assert.ok(rock && rock.type === 'static_circle');
+    assert.ok(rotLog && rotLog.type === 'rotating_bar');
+    assert.ok(movBox && movBox.type === 'moving_box');
+
+    // Hit 1: Static boulder -> immediately deducts 1 life (3 -> 2) & forcefully knocks buoy away
+    room.raft = {
+      ...room.raft,
+      x: rock.x,
+      y: rock.y ?? 18,
+      z: rock.z + RAFT.radius + rock.radius - 0.35,
+      vx: 0,
+      vz: -1
+    };
+
+    const hit1P1 = await p1.nextMessage((m) => m.type === 'snapshot' && m.lives === 2, 2000);
+    const hit1P2 = await p2.nextMessage((m) => m.type === 'snapshot' && m.lives === 2, 2000);
+    assert.equal(hit1P1.type, 'snapshot');
+    assert.equal(hit1P2.type, 'snapshot');
+    if (hit1P1.type === 'snapshot') {
+      assert.ok(hit1P1.invulnerableMs > 700 && hit1P1.invulnerableMs <= 1000);
+      assert.ok(Math.hypot(hit1P1.raft.vx, hit1P1.raft.vz) >= MIN_OBSTACLE_KNOCKBACK_SPEED - 1.5);
+    }
+
+    // Immediate re-collision DURING 1-second cooldown must NOT deduct another life
+    room.raft = {
+      ...room.raft,
+      x: rock.x,
+      y: rock.y ?? 18,
+      z: rock.z + RAFT.radius + rock.radius - 0.35
+    };
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(room.lives, 2);
+
+    // Wait for 1-second cooldown to finish, then test ordinary riverbank wall -> NO life lost!
+    await new Promise((r) => setTimeout(r, 980));
+    room.raft = {
+      ...room.raft,
+      x: 12.0,
+      y: 18,
+      z: -10,
+      vx: 8,
+      vz: 0
+    };
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(room.lives, 2);
+
+    // Hit 2 (after cooldown ended): Moving barrier -> deducts 1 life (2 -> 1) synced to both clients
+    room.raft = {
+      ...room.raft,
+      x: movBox.x + Math.sin(room.raft.time * movBox.speed + (movBox.phase ?? 0)) * movBox.ampX,
+      y: movBox.y ?? 18,
+      z: movBox.z + RAFT.radius + movBox.depth * 0.5 - 0.35,
+      vx: 0,
+      vz: 0
+    };
+    const hit2P2 = await p2.nextMessage((m) => m.type === 'snapshot' && m.lives === 1, 2000);
+    assert.equal(hit2P2.type, 'snapshot');
+
+    // Wait >1.0s cooldown, then Hit 3: Rotating log -> 0 lives -> Game Over for ENTIRE team!
+    await new Promise((r) => setTimeout(r, 1120));
+    room.raft = {
+      ...room.raft,
+      x: rotLog.x,
+      y: rotLog.y ?? 18,
+      z: rotLog.z,
+      vx: 0,
+      vz: 0
+    };
+    const gameOverP1 = await p1.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'gameover',
+      2000
+    );
+    const gameOverP2 = await p2.nextMessage(
+      (m) => m.type === 'snapshot' && m.phase === 'gameover',
+      2000
+    );
+    assert.equal(gameOverP1.type, 'snapshot');
+    assert.equal(gameOverP2.type, 'snapshot');
+    if (gameOverP1.type === 'snapshot' && gameOverP2.type === 'snapshot') {
+      assert.equal(gameOverP1.lives, 0);
+      assert.equal(gameOverP1.raceResult, 'lost');
+      assert.equal(gameOverP2.lives, 0);
+      assert.equal(gameOverP2.raceResult, 'lost');
     }
   } finally {
     for (const ws of sockets) {

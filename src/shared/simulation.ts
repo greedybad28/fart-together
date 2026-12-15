@@ -364,7 +364,8 @@ export function stepRaftPhysicsDetailed(
       next,
       mapDef.obstacles,
       updatedSample.waterY,
-      { x: updatedSample.centerX, z: updatedSample.centerZ }
+      { x: updatedSample.centerX, z: updatedSample.centerZ },
+      players
     );
     const postSample = sampleRiverCorridors(
       obstacleOutcome.raft.x,
@@ -378,7 +379,7 @@ export function stepRaftPhysicsDetailed(
     };
   }
 
-  return { raft: next, hitDamage: false, impactPoint: null };
+  return { raft: next, hitDamage: false, hitObstacleId: null, impactPoint: null };
 }
 
 export function stepRaftPhysics(
