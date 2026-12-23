@@ -72,7 +72,7 @@ export const CAMERA_DEFAULTS: CameraConfig = {
 
 export type AnimalSpecies = 'pig' | 'duck' | 'frog' | 'fox' | 'bunny' | 'bear' | 'cat' | 'panda';
 export type AccessoryId = 'none' | 'sunglasses' | 'snorkel' | 'bandana' | 'propeller';
-export type BuoySkinId = 'classic' | 'flamingo' | 'donut' | 'vada' | 'hazard' | 'pirate_wheel';
+export type BuoySkinId = 'classic' | 'flamingo' | 'donut' | 'vada' | 'hazard' | 'pirate_wheel' | 'watermelon' | 'space_ring' | 'choco_waffle';
 
 export interface BuoySkinDef {
   id: BuoySkinId;
@@ -124,7 +124,10 @@ export const BUOY_SKINS: readonly BuoySkinDef[] = [
     tagline: 'Oak planks & brass pegs',
     baseColor: '#78350f',
     accentColor: '#f59e0b'
-  }
+  },
+  { id: 'watermelon', name: 'Watermelon Splash', tagline: 'Juicy pink with green rind', baseColor: '#16a34a', accentColor: '#fb7185' },
+  { id: 'space_ring', name: 'Cosmic UFO', tagline: 'Alien party saucer', baseColor: '#312e81', accentColor: '#22d3ee' },
+  { id: 'choco_waffle', name: 'Choco Waffle', tagline: 'Toasty chocolate dip', baseColor: '#92400e', accentColor: '#fbbf24' }
 ];
 
 export interface AnimalTheme {

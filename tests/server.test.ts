@@ -440,9 +440,10 @@ test('authoritative server obstacle damage: 3 shared lives, forceful knockback, 
     const room = running.gameServer.getRoom(roomCode);
     assert.ok(room);
     const map = getMapById(room.mapId);
-    const rock = map.obstacles.find((o) => o.type === 'static_circle')!;
-    const rotLog = map.obstacles.find((o) => o.type === 'rotating_bar')!;
-    const movBox = map.obstacles.find((o) => o.type === 'moving_box')!;
+    // Stable fixtures: early obstacle insertion must not change the synthetic collision setup.
+    const rock = map.obstacles.find((o) => o.id === 'ch-s2-rock')!;
+    const rotLog = map.obstacles.find((o) => o.id === 'ch-s5-log1')!;
+    const movBox = map.obstacles.find((o) => o.id === 'ch-s3-bar1')!;
     assert.ok(rock && rock.type === 'static_circle');
     assert.ok(rotLog && rotLog.type === 'rotating_bar');
     assert.ok(movBox && movBox.type === 'moving_box');

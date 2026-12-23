@@ -171,6 +171,12 @@ test('Cliffhanger is the sole playable map with 22 sections and physically trave
   assert.equal(map.name, 'Cliffhanger');
   assert.ok(map.sectionCount >= 20 && map.sectionCount <= 25);
   assert.ok(map.checkpoints.length >= 8);
+  assert.equal(map.challengeSigns?.length, 8);
+  assert.ok(map.obstacles.length >= 40, 'Expanded canyon gauntlet should have at least 40 challenge elements');
+  assert.equal(map.obstacles.filter((o) => o.type === 'timed_gate').length, 3);
+  for (const sign of map.challengeSigns ?? []) {
+    assert.ok(sign.name && sign.hint && Number.isFinite(sign.z));
+  }
 
   const length = computePolylineLength(map.waypoints);
   assert.ok(length >= 1100, `Expected massive route >= 1100m, got ${length}m`);

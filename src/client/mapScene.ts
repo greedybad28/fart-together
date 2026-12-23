@@ -203,6 +203,8 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
   const disposables: THREE.BufferGeometry[] = [];
   const updaters: DynamicObstacleUpdater[] = [];
   const checkpointRings: THREE.Mesh[] = [];
+  const signTextures: THREE.CanvasTexture[] = [];
+  const signMaterials: THREE.SpriteMaterial[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposables.push(g);
@@ -326,6 +328,37 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
     group.add(badgeSprite);
   }
 
+  // Large, non-colliding course banners introduce the next challenge before it arrives.
+  for (const sign of map.challengeSigns ?? []) {
+    const label = document.createElement('canvas');
+    label.width = 768;
+    label.height = 192;
+    const ctx = label.getContext('2d');
+    if (!ctx) continue;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, label.width, label.height);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(8, 8, label.width - 16, label.height - 16);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 56px system-ui, sans-serif';
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(sign.name, label.width / 2, 64, label.width - 40);
+    ctx.font = '700 30px system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(sign.hint, label.width / 2, 132, label.width - 40);
+    const tex = new THREE.CanvasTexture(label);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({ map: tex, transparent: false, depthWrite: false });
+    const sprite = new THREE.Sprite(material);
+    sprite.position.set(sign.x, sign.y + 6.0, sign.z);
+    sprite.scale.set(11, 2.75, 1);
+    signTextures.push(tex);
+    signMaterials.push(material);
+    group.add(sprite);
+  }
+
   // 4. Interactive & moving obstacles
   for (const obs of map.obstacles) {
     buildObstacleVisual(group, obs, updaters, trackGeo);
@@ -356,6 +389,8 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
   };
 
   const dispose = (): void => {
+    for (const tex of signTextures) tex.dispose();
+    for (const mat of signMaterials) mat.dispose();
     for (const geo of disposables) {
       geo.dispose();
     }
@@ -477,6 +512,12 @@ function buildObstacleVisual(
     );
     mesh.position.set(obs.x, baseY + 0.8, obs.z);
     group.add(mesh);
+    if (isDangerousObstacle(obs)) {
+      const danger = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(obs.radius * 1.15, 0.12, 5, 18)), MATS.warning);
+      danger.rotation.x = -Math.PI / 2;
+      danger.position.set(obs.x, baseY + 0.06, obs.z);
+      group.add(danger);
+    }
     return;
   }
 

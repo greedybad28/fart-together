@@ -14,7 +14,7 @@ export interface RingMeshHandle {
 }
 
 /**
- * Hollow circular floating buoy with 5 unlockable skins and dynamic 360° / N
+ * Hollow circular floating buoy with selectable skins and dynamic 360° / N
  * colored perimeter arcs matching each player's chosen colour.
  */
 export function createFloatingRingMesh(): RingMeshHandle {
@@ -36,11 +36,14 @@ export function createFloatingRingMesh(): RingMeshHandle {
     if (currentSkin === skinId) return;
     currentSkin = skinId;
 
+    const oldMaterials = new Set<THREE.Material>();
     while (decorGroup.children.length > 0) {
       const child = decorGroup.children[0] as THREE.Mesh;
       decorGroup.remove(child);
       child.geometry.dispose();
+      for (const mat of Array.isArray(child.material) ? child.material : [child.material]) oldMaterials.add(mat);
     }
+    for (const mat of oldMaterials) mat.dispose();
 
     const skinDef = BUOY_SKINS.find((s) => s.id === skinId) ?? BUOY_SKINS[0];
     baseMat.color.set(skinDef.baseColor);
@@ -131,6 +134,58 @@ export function createFloatingRingMesh(): RingMeshHandle {
         stripe.position.set(Math.cos(a) * RAFT.ringRadius, 0.12, Math.sin(a) * RAFT.ringRadius);
         stripe.rotation.y = -a + Math.PI / 2;
         decorGroup.add(stripe);
+      }
+    } else if (skinId === 'watermelon') {
+      const fleshMat = new THREE.MeshLambertMaterial({ color: '#fb7185', flatShading: true });
+      const rindMat = new THREE.MeshLambertMaterial({ color: '#d9f99d', flatShading: true });
+      const seedMat = new THREE.MeshBasicMaterial({ color: '#1c1917' });
+      const fleshGeo = new THREE.TorusGeometry(RAFT.ringRadius, RAFT.tubeRadius * 0.94, 10, 40);
+      fleshGeo.rotateX(Math.PI / 2);
+      const flesh = new THREE.Mesh(fleshGeo, fleshMat);
+      flesh.position.y = 0.25;
+      const rindGeo = new THREE.TorusGeometry(RAFT.ringRadius + RAFT.tubeRadius * 0.88, 0.1, 7, 40);
+      rindGeo.rotateX(Math.PI / 2);
+      const rind = new THREE.Mesh(rindGeo, rindMat);
+      rind.position.y = 0.3;
+      decorGroup.add(flesh, rind);
+      for (let i = 0; i < 18; i++) {
+        const a = i / 18 * Math.PI * 2;
+        const seed = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 4), seedMat);
+        seed.scale.set(0.65, 0.25, 1.2);
+        const r = RAFT.ringRadius + (i % 2 ? 0.11 : -0.14);
+        seed.position.set(Math.cos(a) * r, 0.67, Math.sin(a) * r);
+        seed.rotation.y = -a;
+        decorGroup.add(seed);
+      }
+    } else if (skinId === 'space_ring') {
+      const lightMat = new THREE.MeshBasicMaterial({ color: '#22d3ee' });
+      const shellMat = new THREE.MeshLambertMaterial({ color: '#a5b4fc', flatShading: true });
+      const railGeo = new THREE.TorusGeometry(RAFT.ringRadius + RAFT.tubeRadius * 0.75, 0.08, 6, 40);
+      railGeo.rotateX(Math.PI / 2);
+      const rail = new THREE.Mesh(railGeo, lightMat);
+      rail.position.y = 0.32;
+      decorGroup.add(rail);
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.17, 7, 5), i % 2 ? shellMat : lightMat);
+        dome.scale.y = 0.55;
+        dome.position.set(Math.cos(a) * RAFT.ringRadius, 0.65, Math.sin(a) * RAFT.ringRadius);
+        decorGroup.add(dome);
+      }
+    } else if (skinId === 'choco_waffle') {
+      const chocolateMat = new THREE.MeshLambertMaterial({ color: '#451a03', flatShading: true });
+      const goldMat = new THREE.MeshLambertMaterial({ color: '#fbbf24', flatShading: true });
+      const chocolateGeo = new THREE.TorusGeometry(RAFT.ringRadius, RAFT.tubeRadius * 0.86, 8, 36);
+      chocolateGeo.rotateX(Math.PI / 2);
+      const chocolate = new THREE.Mesh(chocolateGeo, chocolateMat);
+      chocolate.position.y = 0.28;
+      decorGroup.add(chocolate);
+      for (let i = 0; i < 20; i++) {
+        const a = i / 20 * Math.PI * 2;
+        const tile = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.085, 0.28), goldMat);
+        tile.position.set(Math.cos(a) * RAFT.ringRadius, 0.65, Math.sin(a) * RAFT.ringRadius);
+        tile.rotation.y = -a + Math.PI / 4;
+        decorGroup.add(tile);
       }
     } else if (skinId === 'pirate_wheel') {
       const brassMat = new THREE.MeshLambertMaterial({ color: '#f59e0b', flatShading: true });

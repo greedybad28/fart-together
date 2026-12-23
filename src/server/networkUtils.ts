@@ -1,7 +1,14 @@
 import os from 'node:os';
 
 export function getLanIPv4Addresses(): string[] {
-  const interfaces = os.networkInterfaces();
+  // Hosted sandboxes can deny network-interface enumeration; public URLs and
+  // local browser access should still work rather than crashing the join API.
+  let interfaces: ReturnType<typeof os.networkInterfaces>;
+  try {
+    interfaces = os.networkInterfaces();
+  } catch {
+    return [];
+  }
   const addresses: string[] = [];
 
   for (const entries of Object.values(interfaces)) {

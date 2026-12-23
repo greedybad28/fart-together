@@ -11,6 +11,8 @@ export interface CheckpointDef {
   radius: number;
 }
 
+export interface ChallengeSign { name: string; hint: string; x: number; y: number; z: number; }
+
 export interface MapTheme {
   skyColor: string;
   fogColor: string;
@@ -38,6 +40,7 @@ export interface GameMapDef {
   waypoints: readonly RiverWaypoint[];
   shortcutWaypoints?: readonly RiverWaypoint[];
   checkpoints: readonly CheckpointDef[];
+  challengeSigns?: readonly ChallengeSign[];
   obstacles: readonly ObstacleDef[];
 }
 
@@ -54,7 +57,7 @@ export const GAME_MAPS: readonly GameMapDef[] = [
     targetTime: '10–15 min',
     sectionCount: 22,
     summary:
-      'Massive 22-section canyon river adventure with narrow cliff passages, waterfalls, swinging wooden hammers, downhill slides, dark caves, whirlpools, and ramp jumps.',
+      'A 22-section canyon gauntlet: slalom switchbacks, staggered sweepers, timed lock gates, whirlpools, hammers, a falling-rock cave and a final bumper sprint.',
     startZ: 0,
     finishX: 6,
     finishY: 0,
@@ -73,7 +76,9 @@ export const GAME_MAPS: readonly GameMapDef[] = [
     waypoints: [
       // 1. Calm starting area (y = 18m, wide 22m channel = 3.25x effective diameter)
       { x: 0, y: 18, z: 12, halfWidth: 11.0 },
-      { x: 0, y: 18, z: -38, halfWidth: 10.5 },
+      { x: 0, y: 18, z: -38, halfWidth: 9.5 },
+      { x: -4, y: 18, z: -58, halfWidth: 8.2 },
+      { x: 7, y: 18, z: -73, halfWidth: 7.2 },
       // 2. Narrow winding cliff passage (challenging ~2.0x effective diameter = 13.6m width)
       { x: 14, y: 18, z: -85, halfWidth: 6.8 },
       { x: 24, y: 18, z: -130, halfWidth: 6.8 },
@@ -98,9 +103,11 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       // 11. Floating barrels
       { x: -10, y: 8, z: -668, halfWidth: 9.6 },
       // 12. Cliffside hairpin turns
+      { x: 8, y: 8, z: -695, halfWidth: 8.6 },
       { x: 22, y: 8, z: -720, halfWidth: 8.2 },
       { x: 26, y: 8, z: -768, halfWidth: 8.2 },
-      { x: 4, y: 8, z: -815, halfWidth: 9.2 },
+      { x: 4, y: 8, z: -815, halfWidth: 8.3 },
+      { x: -7, y: 8, z: -836, halfWidth: 7.8 },
       // 13. Whirlpool chamber (wide cavern pool)
       { x: -14, y: 8, z: -865, halfWidth: 10.8 },
       // 14. Moving platforms + recovery
@@ -117,6 +124,16 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       // 20-22. Combined gauntlet -> final cliffside sprint -> finish gate
       { x: 6, y: 0, z: -1155, halfWidth: 11.0 }
     ],
+    challengeSigns: [
+      { name: '01  THE SQUEEZE', hint: 'Weave through the rocks', x: 0, y: 18, z: -34 },
+      { name: '02  SWEEPER ALLEY', hint: 'Time the moving logs', x: 20, y: 18, z: -139 },
+      { name: '03  RIVER RAPIDS', hint: 'Fight the sideways current', x: -4, y: 17, z: -337 },
+      { name: '04  HAMMER TIME', hint: 'Wait for the swing', x: 16, y: 13, z: -475 },
+      { name: '05  LOCK GATES', hint: 'Push only when the gap opens', x: -16, y: 8, z: -575 },
+      { name: '06  SNAKE BEND', hint: 'Take turns steering', x: -6, y: 8, z: -688 },
+      { name: '07  WHIRLPOOL CAVE', hint: 'Keep momentum, dodge falling rocks', x: -7, y: 8, z: -836 },
+      { name: '08  FINAL GAUNTLET', hint: 'Watch the paddles and bumpers', x: 7, y: 4, z: -1023 }
+    ],
     checkpoints: [
       { id: 'ch-cp1', x: 18, y: 18, z: -145, radius: 4.0 },
       { id: 'ch-cp2', x: -20, y: 18, z: -292, radius: 4.0 },
@@ -128,13 +145,17 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       { id: 'ch-cp8', x: 11, y: 0, z: -1115, radius: 4.2 }
     ],
     obstacles: [
-      // S2: Narrow winding cliff passage markers (non-lethal boulder near right wall)
-      { id: 'ch-s2-rock', type: 'static_circle', kind: 'rock', x: 23.0, y: 18, z: -106, radius: 1.25, dangerous: false },
-      // S3: Moving wooden barriers (safe to bump, ample side clearance)
-      { id: 'ch-s3-bar1', type: 'moving_box', kind: 'log', x: 16, y: 18, z: -158, width: 5.0, depth: 1.5, ampX: 5.2, ampZ: 0, speed: 1.15, phase: 0, dangerous: false },
-      { id: 'ch-s3-bar2', type: 'moving_box', kind: 'log', x: 7, y: 18, z: -184, width: 5.0, depth: 1.5, ampX: 5.2, ampZ: 0, speed: 1.2, phase: 2.0, dangerous: false },
-      // S4: Sharp bends (ordinary rock + bright dangerous sweeping mine)
-      { id: 'ch-s4-rock1', type: 'static_circle', kind: 'rock', x: -2.2, y: 18, z: -215, radius: 1.5, dangerous: false },
+      // Warm-up slalom: opposite-bank hazards force two deliberate steering changes.
+      { id: 'ch-s1-rock-left', type: 'static_circle', kind: 'rock', x: -8.2, y: 18, z: -48, radius: 1.45, dangerous: true },
+      { id: 'ch-s1-rock-right', type: 'static_circle', kind: 'rock', x: 9.3, y: 18, z: -69, radius: 1.4, dangerous: true },
+      // S2: Narrow winding cliff passage marker
+      { id: 'ch-s2-rock', type: 'static_circle', kind: 'rock', x: 23.0, y: 18, z: -106, radius: 1.25, dangerous: true },
+      // S3: Moving wooden barriers (timed, ample side clearance)
+      { id: 'ch-s3-bar1', type: 'moving_box', kind: 'log', x: 16, y: 18, z: -158, width: 5.0, depth: 1.5, ampX: 5.2, ampZ: 0, speed: 1.15, phase: 0, dangerous: true },
+      { id: 'ch-s3-bar2', type: 'moving_box', kind: 'log', x: 7, y: 18, z: -184, width: 5.0, depth: 1.5, ampX: 5.2, ampZ: 0, speed: 1.2, phase: 2.0, dangerous: true },
+      { id: 'ch-s3-sweeper', type: 'rotating_bar', kind: 'log', x: 5.5, y: 18, z: -201, length: 5.8, thickness: 1.1, speed: 0.92, phase: 1.5, dangerous: true },
+      // S4: Sharp bends (rock + bright dangerous sweeping mine)
+      { id: 'ch-s4-rock1', type: 'static_circle', kind: 'rock', x: -2.2, y: 18, z: -215, radius: 1.5, dangerous: true },
       { id: 'ch-s4-mine1', type: 'mine', kind: 'mine', x: -20, y: 18, z: -248, radius: 1.35, ampX: 4.5, ampZ: 0, speed: 1.25, phase: 0, knockbackSpeed: 10.5, dangerous: true },
       // S5: Rotating wooden logs (offset from centerline so >= 9.4m stays open across cycle)
       { id: 'ch-s5-log1', type: 'rotating_bar', kind: 'log', x: -12.6, y: 18, z: -294, length: 6.8, thickness: 1.2, speed: 0.9, phase: 0, dangerous: true },
@@ -142,32 +163,37 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       // S6: Waterfall-powered currents
       { id: 'ch-s6-wf', type: 'current_zone', kind: 'waterfall', x: -2, y: 15.5, z: -348, width: 14, depth: 36, forceX: 35, forceZ: -120 },
       // S7: Narrow rocky slalom (tucked boulders leaving >= 10.6m slalom path)
-      { id: 'ch-s7-sl1', type: 'static_circle', kind: 'rock', x: 8.6, y: 13, z: -400, radius: 1.25, dangerous: false },
-      { id: 'ch-s7-sl2', type: 'static_circle', kind: 'rock', x: 24.4, y: 13, z: -422, radius: 1.25, dangerous: false },
-      { id: 'ch-s7-sl3', type: 'static_circle', kind: 'rock', x: 14.2, y: 13, z: -442, radius: 1.25, dangerous: false },
+      { id: 'ch-s7-sl1', type: 'static_circle', kind: 'rock', x: 8.6, y: 13, z: -400, radius: 1.25, dangerous: true },
+      { id: 'ch-s7-sl2', type: 'static_circle', kind: 'rock', x: 24.4, y: 13, z: -422, radius: 1.25, dangerous: true },
+      { id: 'ch-s7-sl3', type: 'static_circle', kind: 'rock', x: 14.2, y: 13, z: -442, radius: 1.25, dangerous: true },
+      { id: 'ch-s7-cross-current', type: 'current_zone', kind: 'wave', x: 18, y: 13, z: -435, width: 14, depth: 23, forceX: 75, forceZ: -12, waveFreq: 1.5 },
       // S8: Swinging spiked hammers (dangerous)
       { id: 'ch-s8-ham1', type: 'swinging_pendulum', kind: 'hammer', pivotX: 11, pivotY: 13, pivotZ: -492, armLength: 8.6, maxAngle: 0.82, speed: 1.35, radius: 1.55, phase: 0, dangerous: true },
       { id: 'ch-s8-ham2', type: 'swinging_pendulum', kind: 'hammer', pivotX: 2, pivotY: 13, pivotZ: -520, armLength: 8.6, maxAngle: 0.82, speed: 1.4, radius: 1.55, phase: 1.8, dangerous: true },
       // S9: Downhill water slide boost
       { id: 'ch-s9-slide', type: 'current_zone', kind: 'boost', x: -8, y: 10.5, z: -545, width: 12, depth: 40, forceX: -48, forceZ: -155 },
-      // S10: Alternating moving bamboo gates (non-lethal, wide >= 12m max opening)
-      { id: 'ch-s10-gate1', type: 'timed_gate', kind: 'bamboo_gate', x: -18, y: 8, z: -592, maxGap: 11.6, leafWidth: 7.2, depth: 1.6, period: 5.0, phase: 0, dangerous: false },
-      { id: 'ch-s10-gate2', type: 'timed_gate', kind: 'bamboo_gate', x: -18, y: 8, z: -624, maxGap: 11.6, leafWidth: 7.2, depth: 1.6, period: 5.0, phase: Math.PI, dangerous: false },
-      // S11: Floating barrels (safe to nudge)
-      { id: 'ch-s11-bar1', type: 'drifting_circle', kind: 'barrel', startX: -22, endX: -2, y: 8, z: -654, radius: 1.4, speed: 0.22, phase: 0.1, dangerous: false },
-      { id: 'ch-s11-bar2', type: 'drifting_circle', kind: 'barrel', startX: 2, endX: -18, y: 8, z: -676, radius: 1.4, speed: 0.24, phase: 0.5, dangerous: false },
+      // S10: Alternating moving bamboo gates (timed, wide >= 12m max opening)
+      { id: 'ch-s10-gate1', type: 'timed_gate', kind: 'bamboo_gate', x: -18, y: 8, z: -592, maxGap: 12.5, leafWidth: 7.2, depth: 1.6, period: 6.2, phase: 0, dangerous: true },
+      { id: 'ch-s10-gate2', type: 'timed_gate', kind: 'bamboo_gate', x: -18, y: 8, z: -624, maxGap: 12.5, leafWidth: 7.2, depth: 1.6, period: 7.0, phase: Math.PI, dangerous: true },
+      // S11: Floating barrels (moving hazards)
+      { id: 'ch-s11-bar1', type: 'drifting_circle', kind: 'barrel', startX: -22, endX: -2, y: 8, z: -654, radius: 1.4, speed: 0.22, phase: 0.1, dangerous: true },
+      { id: 'ch-s11-bar2', type: 'drifting_circle', kind: 'barrel', startX: 2, endX: -18, y: 8, z: -676, radius: 1.4, speed: 0.24, phase: 0.5, dangerous: true },
+      // Third staggered gate, then a tight alternating-bank hairpin.
+      { id: 'ch-s12-gate', type: 'timed_gate', kind: 'pirate_gate', x: 8, y: 8, z: -695, maxGap: 12.9, leafWidth: 6.2, depth: 1.4, period: 8.1, phase: 0.8, dangerous: true },
       // S12: Cliffside hairpin turn rocks
       { id: 'ch-s12-rock1', type: 'static_circle', kind: 'rock', x: 26.8, y: 8, z: -726, radius: 1.5, dangerous: true },
       { id: 'ch-s12-rock2', type: 'static_circle', kind: 'rock', x: 11.5, y: 8, z: -782, radius: 1.5, dangerous: true },
+      { id: 'ch-s12-rock3', type: 'static_circle', kind: 'rock', x: 0.8, y: 8, z: -830, radius: 1.5, dangerous: true },
       // S13: Whirlpool chamber
       { id: 'ch-s13-whirl', type: 'whirlpool', kind: 'whirlpool', x: -12, y: 8, z: -855, radius: 10.5, pullForce: 95, swirlForce: 145, swirlDir: 1 },
       // S14: Moving barriers
-      { id: 'ch-s14-plat1', type: 'moving_box', kind: 'platform', x: -18, y: 8, z: -896, width: 5.2, depth: 2.6, ampX: 5.2, ampZ: 0, speed: 1.15, phase: 0, dangerous: false },
-      { id: 'ch-s14-plat2', type: 'moving_box', kind: 'platform', x: -17, y: 8, z: -926, width: 5.2, depth: 2.6, ampX: 5.2, ampZ: 0, speed: 1.25, phase: 2.1, dangerous: false },
+      { id: 'ch-s14-plat1', type: 'moving_box', kind: 'platform', x: -18, y: 8, z: -896, width: 5.2, depth: 2.6, ampX: 5.2, ampZ: 0, speed: 1.15, phase: 0, dangerous: true },
+      { id: 'ch-s14-plat2', type: 'moving_box', kind: 'platform', x: -17, y: 8, z: -926, width: 5.2, depth: 2.6, ampX: 5.2, ampZ: 0, speed: 1.25, phase: 2.1, dangerous: true },
       // S15: Dark cave passage (wide skull cave mouth + timed falling rocks with clear bypass)
-      { id: 'ch-s15-arch', type: 'archway', kind: 'skull_cave', x: -12.6, y: 6.5, z: -952, openingWidth: 10.8, pillarWidth: 3.2, depth: 4.2, angle: 0.2, dangerous: false },
+      { id: 'ch-s15-arch', type: 'archway', kind: 'skull_cave', x: -12.6, y: 6.5, z: -952, openingWidth: 10.8, pillarWidth: 3.2, depth: 4.2, angle: 0.2, dangerous: true },
       { id: 'ch-s15-frock1', type: 'falling_rock', kind: 'falling_rock', x: -6.2, y: 5.2, z: -980, radius: 1.5, period: 4.5, phase: 0.3, dangerous: true },
       { id: 'ch-s15-frock2', type: 'falling_rock', kind: 'falling_rock', x: 2.5, y: 4.2, z: -1005, radius: 1.5, period: 4.5, phase: 2.1, dangerous: true },
+      { id: 'ch-s15-frock3', type: 'falling_rock', kind: 'falling_rock', x: 0.9, y: 4.8, z: -992, radius: 1.35, period: 5.2, phase: 3.1, dangerous: true },
       // S16: Rotating paddles (dangerous, offset from centerline so >= 9.6m stays clear)
       { id: 'ch-s16-pad1', type: 'rotating_bar', kind: 'paddle', x: 6.4, y: 4, z: -1036, length: 6.8, thickness: 1.25, speed: 1.25, phase: 0, dangerous: true },
       { id: 'ch-s16-pad2', type: 'rotating_bar', kind: 'paddle', x: 22.8, y: 4, z: -1060, length: 6.8, thickness: 1.25, speed: -1.25, phase: 0.9, dangerous: true },
