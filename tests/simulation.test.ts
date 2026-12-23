@@ -753,3 +753,40 @@ test('LAN / Online mode accepts only compatible server addresses and preserves b
   assert.equal(fragment.get('ft-online'), 'https://fart-together.onrender.com');
   assert.equal(url.search, '');
 });
+
+test('random fart synthesis creates diverse finite samples with bounded peaks and smooth edges', async () => {
+  const { FART_PROFILES, FART_SAMPLE_RATE, synthesizeFart } = await import('../src/shared/fartSound.js');
+  const signatures = new Set<string>();
+  for (let profile = 0; profile < FART_PROFILES.length; profile++) {
+    const pcm = synthesizeFart(profile, 1234);
+    assert.ok(pcm.length > FART_SAMPLE_RATE * .1 && pcm.length < FART_SAMPLE_RATE * 1.2);
+    assert.ok(Math.abs(pcm[0]) < 1e-6);
+    assert.ok(Math.abs(pcm[pcm.length - 1]) < 1e-6);
+    assert.ok(pcm.every((sample) => Number.isFinite(sample) && Math.abs(sample) <= .851));
+    assert.ok(pcm.some((sample) => Math.abs(sample) > .15));
+    assert.deepEqual(pcm, synthesizeFart(profile, 1234));
+    assert.notDeepEqual(pcm, synthesizeFart(profile, 2345));
+    signatures.add(`${pcm.length}:${pcm[Math.floor(pcm.length / 2)]}`);
+  }
+  assert.equal(signatures.size, FART_PROFILES.length);
+});
+
+test('fart sound scheduler plays local and remote onset, varies held bursts and stops on release or disconnect', async () => {
+  const { FartAudioScheduler, FART_PROFILES } = await import('../src/shared/fartSound.js');
+  const scheduler = new FartAudioScheduler(() => .1);
+  const players = [1, 2].map(id => ({ id, connected: true, spectating: false, isFarting: true, isLocal: id === 1 }));
+  const first = scheduler.update(players, 0);
+  assert.equal(first.length, 2);
+  assert.equal(first[0].isLocal, true);
+  assert.equal(first[1].isLocal, false);
+  assert.equal(scheduler.update(players, 60).length, 0);
+  const next = scheduler.update(players, 2000);
+  assert.equal(next.length, 2);
+  assert.notEqual(first[0].profile, next[0].profile);
+  assert.ok(next.every(event => event.profile < FART_PROFILES.length));
+  assert.equal(scheduler.update(players.map(p => ({...p, isFarting: false})), 2020).length, 0);
+  const repressed = scheduler.update([{ ...players[0] }, {...players[1], connected: false}], 2250);
+  assert.equal(repressed.length, 1);
+  assert.equal(repressed[0].playerId, 1);
+  assert.equal(scheduler.update([{...players[0], spectating: true}], 5000).length, 0);
+});

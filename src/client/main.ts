@@ -30,6 +30,7 @@ import { NetClient } from './netClient.js';
 import { LocalPredictor } from './prediction.js';
 import { BoatWorldRenderer } from './renderer.js';
 import { MultiTouchController } from './touchControls.js';
+import { FartAudio } from './fartAudio.js';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
@@ -151,6 +152,7 @@ const closeHowtoBtn = document.getElementById('close-howto-btn') as HTMLButtonEl
 const settingsModal = document.getElementById('settings-modal') as HTMLElement;
 const closeSettingsBtn = document.getElementById('close-settings-btn') as HTMLButtonElement;
 const settingTouchChk = document.getElementById('setting-touch-chk') as HTMLInputElement;
+const settingSoundChk = document.getElementById('setting-sound-chk') as HTMLInputElement;
 const settingDebugChk = document.getElementById('setting-debug-chk') as HTMLInputElement;
 const resetCameraBtn = document.getElementById('reset-camera-btn') as HTMLButtonElement;
 const camDistInput = document.getElementById('cam-dist-input') as HTMLInputElement;
@@ -177,6 +179,7 @@ const disconnectMenuBtn = document.getElementById('disconnect-menu-btn') as HTML
 const reconnectButton = document.getElementById('reconnect-button') as HTMLButtonElement;
 
 const renderer = new BoatWorldRenderer(canvas);
+const fartAudio = new FartAudio();
 const interpolator = new RemoteInterpolator();
 const touchControls = new MultiTouchController({
   root: document.getElementById('touch-controls') as HTMLElement,
@@ -569,6 +572,7 @@ closeHowtoBtn.addEventListener('click', () => {
 function syncSettingsModal(): void {
   const cfg = renderer.getCameraConfig();
   settingTouchChk.checked = touchControls.isVisible();
+  settingSoundChk.checked = fartAudio.isEnabled();
   settingDebugChk.checked = renderer.isDebugMode();
   camDistInput.value = String(cfg.distance);
   camHeightInput.value = String(cfg.height);
@@ -610,6 +614,7 @@ settingsRaceBtn.addEventListener('click', () => {
 closeSettingsBtn.addEventListener('click', () => {
   settingsModal.hidden = true;
 });
+settingSoundChk.addEventListener('change', () => { fartAudio.setEnabled(settingSoundChk.checked); });
 settingTouchChk.addEventListener('change', () => {
   touchControls.setVisible(settingTouchChk.checked);
   syncControlsHint();
@@ -1538,6 +1543,8 @@ function frame(now: number): void {
     touchControls.updateGasRatio(1);
   }
 
+  // Use immediate local prediction and interpolated remote fart state; no new network traffic.
+  fartAudio.update(players, now, inRoom && matchPhase === 'racing' && netClient.isOpen());
   const activeRaft = inRoom ? world.raft : latestRaft;
   renderer.render(
     activeRaft,
