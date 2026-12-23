@@ -73,6 +73,7 @@
         <span id="race-timer" class="race-stat">0.0s</span>
       </div>
 
+      <div id="map-fall-status" class="toast-pill map-fall-status" hidden>⚠ FALLING OFF THE CLIFF!</div>
       <div id="spectator-banner" class="toast-pill" hidden>
         Spectating active race — you will join next round!
       </div>
@@ -242,10 +243,11 @@
           <section class="cartoon-box lobby-side-box">
             <div class="map-preview-card">
               <div class="map-preview-top">
-                <strong>Cliffhanger</strong>
-                <span class="diff-badge">Hard • 10–15 min</span>
+                <label class="field-label" for="map-selector">Map</label>
+                <span id="map-difficulty" class="diff-badge">Hard • 10–15 min</span>
               </div>
-              <p class="map-preview-desc">
+              <select id="map-selector" aria-label="Choose map"></select>
+              <p id="map-description" class="map-preview-desc">
                 22-section canyon gauntlet. Weave through switchbacks, time the lock gates, dodge sweepers and survive the final rapids with 3 shared lives!
               </p>
             </div>
@@ -388,7 +390,7 @@
           <li><strong>Hang on the Outside:</strong> Everyone grips their coloured <code>360° / N</code> arc around the hollow floating ring.</li>
           <li><strong>Slide &amp; Aim:</strong> Use the left joystick (or <code>WASD</code> / Arrows) to slide along your arc and angle your kicks.</li>
           <li><strong>Fart Propulsion:</strong> Hold the big <strong>HOLD TO FART</strong> button (or <code>Space</code>) to blast bubbles into the water for up to 12 seconds!</li>
-          <li><strong>Survive Together:</strong> Your crew shares <strong>3 lives</strong>. Avoid rocks, mines, hammers, and falling boulders to reach the Cliffhanger finish gate!</li>
+          <li><strong>Survive Together:</strong> Your crew shares <strong>3 lives</strong>. Avoid rocks, mines, hammers, and falling boulders to reach the finish gate! On Skyfall Ridge, driving over the edge loses a life and returns you to the last checkpoint.</li>
         </ul>
       </div>
     </div>

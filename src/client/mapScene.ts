@@ -76,13 +76,24 @@ function buildCorridorMeshes(
   bankMat: THREE.Material,
   cliffMat: THREE.Material,
   foamMat: THREE.Material,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  openEdges = false
 ): THREE.Group {
   const group = new THREE.Group();
   const waterPos: number[] = [];
   const bankPos: number[] = [];
   const cliffPos: number[] = [];
   const foamPos: number[] = [];
+
+  // Shared corner vertices make the new exposed ribbon visually continuous through turns.
+  function edgeAt(index: number, side: number) {
+    const here = waypoints[index];
+    const before = waypoints[Math.max(0, index - 1)];
+    const after = waypoints[Math.min(waypoints.length - 1, index + 1)];
+    const dx = after.x - before.x; const dz = after.z - before.z;
+    const len = Math.max(0.001, Math.hypot(dx, dz));
+    return { x: here.x + side * (-dz / len) * here.halfWidth, z: here.z + side * dx / len * here.halfWidth };
+  }
 
   for (let i = 0; i < waypoints.length - 1; i++) {
     const a = waypoints[i];
@@ -94,10 +105,10 @@ function buildCorridorMeshes(
     const rx = -dz / len;
     const rz = dx / len;
 
-    const aL = { x: a.x - rx * a.halfWidth, z: a.z - rz * a.halfWidth };
-    const aR = { x: a.x + rx * a.halfWidth, z: a.z + rz * a.halfWidth };
-    const bL = { x: b.x - rx * b.halfWidth, z: b.z - rz * b.halfWidth };
-    const bR = { x: b.x + rx * b.halfWidth, z: b.z + rz * b.halfWidth };
+    const aL = openEdges ? edgeAt(i, -1) : { x: a.x - rx * a.halfWidth, z: a.z - rz * a.halfWidth };
+    const aR = openEdges ? edgeAt(i, 1) : { x: a.x + rx * a.halfWidth, z: a.z + rz * a.halfWidth };
+    const bL = openEdges ? edgeAt(i + 1, -1) : { x: b.x - rx * b.halfWidth, z: b.z - rz * b.halfWidth };
+    const bR = openEdges ? edgeAt(i + 1, 1) : { x: b.x + rx * b.halfWidth, z: b.z + rz * b.halfWidth };
 
     // Water surface quad (facing +Y)
     waterPos.push(
@@ -122,6 +133,19 @@ function buildCorridorMeshes(
       aRf.x, a.y - 0.08, aRf.z, aR.x, a.y - 0.08, aR.z, bR.x, b.y - 0.08, bR.z,
       aRf.x, a.y - 0.08, aRf.z, bR.x, b.y - 0.08, bR.z, bRf.x, b.y - 0.08, bRf.z
     );
+
+    if (openEdges) {
+      // A thin visible lip then a vertical rock face below the water. There are
+      // deliberately no shore platforms or tall walls for a raft to bounce off.
+      const depth = 31;
+      for (const [pa, pb] of [[aL, bL], [aR, bR]]) {
+        cliffPos.push(
+          pa.x, a.y - 0.13, pa.z, pb.x, b.y - 0.13, pb.z, pb.x, b.y - depth, pb.z,
+          pa.x, a.y - 0.13, pa.z, pb.x, b.y - depth, pb.z, pa.x, a.y - depth, pa.z
+        );
+      }
+      continue;
+    }
 
     // Raised flat-shaded terrain banks + stepped canyon ridge clear of low camera frustum
     const bankOuter = 22;
@@ -183,6 +207,7 @@ function buildCorridorMeshes(
   }
 
   const addRibbon = (verts: number[], mat: THREE.Material) => {
+    if (verts.length === 0) return;
     const geo = trackGeo(new THREE.BufferGeometry());
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     geo.computeVertexNormals();
@@ -227,14 +252,14 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
     side: THREE.DoubleSide
   });
   const foamMat = new THREE.MeshBasicMaterial({
-    color: '#e0f2fe',
+    color: map.edgeBehavior === 'fall' ? '#fbbf24' : '#e0f2fe',
     transparent: true,
-    opacity: 0.55,
+    opacity: map.edgeBehavior === 'fall' ? 0.92 : 0.55,
     side: THREE.DoubleSide
   });
 
   // 1. Curved river spine + elevated slides/waterfalls + banks
-  group.add(buildCorridorMeshes(map.waypoints, waterMat, bankMat, cliffMat, foamMat, trackGeo));
+  group.add(buildCorridorMeshes(map.waypoints, waterMat, bankMat, cliffMat, foamMat, trackGeo, map.edgeBehavior === 'fall'));
   if (map.shortcutWaypoints) {
     group.add(
       buildCorridorMeshes(map.shortcutWaypoints, waterMat, bankMat, cliffMat, foamMat, trackGeo)
@@ -242,7 +267,17 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
   }
 
   // 2. Repeated InstancedMesh scenery along the curved riverbanks
-  buildInstancedScenery(group, map, trackGeo);
+  if (map.edgeBehavior !== 'fall') buildInstancedScenery(group, map, trackGeo);
+  else {
+    // Tapered low-poly rock pinnacles underneath the suspended water ribbon.
+    const columns = new THREE.InstancedMesh(trackGeo(new THREE.CylinderGeometry(5, 3.3, 30, 6)), cliffMat, map.waypoints.length);
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < map.waypoints.length; i++) {
+      const wp = map.waypoints[i]; matrix.makeRotationY(i * 0.72);
+      matrix.setPosition(wp.x, wp.y - 16.5, wp.z); columns.setMatrixAt(i, matrix);
+    }
+    columns.instanceMatrix.needsUpdate = true; group.add(columns);
+  }
 
   // 3. Start gate, ordered checkpoints, and Finish gate
   const postGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.5, 5.6, 7));
@@ -252,7 +287,7 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
 
   for (const side of [-1, 1]) {
     const startPost = new THREE.Mesh(postGeo, startMat);
-    startPost.position.set(side * 16, 2.5, map.startZ + 4);
+    startPost.position.set(map.waypoints[0].x + side * (map.edgeBehavior === 'fall' ? 9.5 : 16), (map.edgeBehavior === 'fall' ? map.waypoints[0].y + 2.5 : 2.5), map.startZ + 4);
     group.add(startPost);
 
     const finishPost = new THREE.Mesh(postGeo, finishMat);

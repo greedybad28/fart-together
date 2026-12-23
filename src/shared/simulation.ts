@@ -68,11 +68,13 @@ export function worldToRaftLocal(
   };
 }
 
-export function createInitialRaftState(): RaftState {
+export function createInitialRaftState(mapDef?: GameMapDef): RaftState {
+  const startZ = mapDef?.startZ ?? 0;
+  const start = mapDef ? sampleRiverCorridors(mapDef.waypoints[0].x, startZ, mapDef.waypoints) : null;
   return {
-    x: 0,
-    y: 18,
-    z: 0,
+    x: start?.centerX ?? 0,
+    y: start?.waterY ?? 18,
+    z: startZ,
     vx: 0,
     vy: 0,
     vz: 0,
@@ -235,6 +237,17 @@ export function stepRaftPhysicsDetailed(
   dt: number,
   mapDef?: GameMapDef
 ): CollisionOutcome {
+  // A raft that passes over an exposed edge is airborne: ignore thrust and river
+  // containment until it drops far enough for the authoritative server to respawn it.
+  if (mapDef?.edgeBehavior === 'fall' && prev.falling) {
+    const vy = prev.vy - RAFT.gravityY * dt;
+    const y = prev.y + vy * dt;
+    const fallStartY = prev.fallStartY ?? prev.y;
+    const raft = { ...prev, x: prev.x + prev.vx * dt, y, z: prev.z + prev.vz * dt,
+      vy, fallStartY, angle: normalizeAngle(prev.angle + prev.omega * dt),
+      tiltX: Math.max(-0.6, prev.tiltX - dt * 0.7), tiltZ: Math.min(0.8, prev.tiltZ + dt * 0.8), time: prev.time + dt };
+    return { raft, hitDamage: false, hitObstacleId: null, impactPoint: null, fellOff: y <= fallStartY - 8 };
+  }
   let totalForceX = 0;
   let totalForceZ = 0;
   let totalTorqueY = 0;
@@ -354,12 +367,21 @@ export function stepRaftPhysicsDetailed(
     omega,
     tiltX,
     tiltZ,
-    time
+    time,
+    respawnCount: prev.respawnCount
   };
 
   if (mapDef) {
     const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
-    next = applyRiverBankContainment(next, updatedSample);
+    const outside = (raft: RaftState, sample: ReturnType<typeof sampleRiverCorridors>) =>
+      Math.hypot(raft.x - sample.centerX, raft.z - sample.centerZ) > sample.halfWidth;
+    const beginFall = (raft: RaftState): CollisionOutcome => ({
+      raft: { ...raft, falling: true, fallStartY: raft.y, vy: Math.min(raft.vy, -1) },
+      hitDamage: false, hitObstacleId: null, impactPoint: null
+    });
+    if (mapDef.edgeBehavior === 'fall') {
+      if (outside(next, updatedSample)) return beginFall(next);
+    } else next = applyRiverBankContainment(next, updatedSample);
     const obstacleOutcome = resolveObstacleCollisionsDetailed(
       next,
       mapDef.obstacles,
@@ -373,6 +395,10 @@ export function stepRaftPhysicsDetailed(
       mapDef.waypoints,
       mapDef.shortcutWaypoints
     );
+    if (mapDef.edgeBehavior === 'fall') {
+      // One edge fall is one life lost, even when a bumper knocked the raft off.
+      return outside(obstacleOutcome.raft, postSample) ? beginFall(obstacleOutcome.raft) : obstacleOutcome;
+    }
     return {
       ...obstacleOutcome,
       raft: applyRiverBankContainment(obstacleOutcome.raft, postSample)

@@ -164,8 +164,8 @@ test('sustained fart duration lasts ~12 seconds and full regeneration takes ~6 s
   assert.ok(regenSeconds >= 5.5 && regenSeconds <= 6.5, `Expected ~6s regen, got ${regenSeconds}s`);
 });
 
-test('Cliffhanger is the sole playable map with 22 sections and physically traversable passages', () => {
-  assert.equal(GAME_MAPS.length, 1);
+test('Cliffhanger remains available with 22 sections and physically traversable passages', () => {
+  assert.equal(GAME_MAPS.length, 2);
   const map = getMapById('cliffhanger');
   assert.equal(map.id, 'cliffhanger');
   assert.equal(map.name, 'Cliffhanger');
@@ -789,4 +789,33 @@ test('fart sound scheduler plays local and remote onset, varies held bursts and 
   assert.equal(repressed.length, 1);
   assert.equal(repressed[0].playerId, 1);
   assert.equal(scheduler.update([{...players[0], spectating: true}], 5000).length, 0);
+});
+
+test('Skyfall Ridge is distinct, has navigable passages, and airborne raft drops instead of bouncing', () => {
+  const map = getMapById('skyfall_ridge');
+  assert.equal(map.edgeBehavior, 'fall');
+  assert.equal(map.theme.sceneryKind, 'skyfall');
+  assert.notEqual(map.finishZ, getMapById('cliffhanger').finishZ);
+  assert.equal(map.checkpoints.length, 6);
+  assert.ok(map.obstacles.length >= 18);
+  const validation = validateMap(map);
+  assert.equal(validation.valid, true, JSON.stringify(validation.issues));
+  assert.equal(validation.issues.length, 0, JSON.stringify(validation.issues));
+  let raft = createInitialRaftState(map);
+  assert.equal(raft.y, 38);
+  // The water extends out to its visible lip; crossing it enters a ballistic fall.
+  raft = { ...raft, x: 14, vx: 3, z: -10 };
+  let outcome = stepRaftPhysicsDetailed(raft, [], FIXED_DT, map);
+  assert.ok(outcome.raft.falling);
+  assert.ok(outcome.raft.x > 13);
+  assert.equal(outcome.hitDamage, false);
+  for (let i = 0; i < 120 && !outcome.fellOff; i++) {
+    outcome = stepRaftPhysicsDetailed(outcome.raft, [], FIXED_DT, map);
+  }
+  assert.equal(outcome.fellOff, true);
+  assert.ok(outcome.raft.y < 30);
+  // Old map still has its containment and does not fall off.
+  const old = stepRaftPhysicsDetailed({ ...createInitialRaftState(), x: 14, vx: 3, z: -10 }, [], FIXED_DT, getMapById('cliffhanger'));
+  assert.equal(old.raft.falling, undefined);
+  assert.ok(old.raft.x < 14);
 });

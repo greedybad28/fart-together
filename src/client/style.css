@@ -1329,3 +1329,6 @@ kbd {
 .connection-picker .error-text { margin: 0; }
 
 #active-lobbies-list[hidden] { display: none; }
+
+#map-selector { width: 100%; margin-top: 5px; }
+.map-fall-status { color: #fff; background: #991b1b; border-color: #fca5a5; font-size: 16px; }

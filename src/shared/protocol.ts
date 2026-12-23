@@ -5,7 +5,7 @@ import {
   BuoySkinId,
   PLAYER_COLOR_PALETTE
 } from './constants.js';
-import type { MapId } from './maps.js';
+import { GAME_MAPS, type MapId } from './maps.js';
 
 export type MatchPhase = 'lobby' | 'countdown' | 'racing' | 'gameover';
 export type RaceResult = 'won' | 'lost' | null;
@@ -44,6 +44,9 @@ export interface RaftState {
   tiltX: number;
   tiltZ: number;
   time: number;
+  falling?: boolean;
+  fallStartY?: number;
+  respawnCount?: number;
 }
 
 export interface PlayerSimState {
@@ -93,6 +96,7 @@ export interface LobbySummary {
   phase: MatchPhase;
   buoySkin: BuoySkinId;
   hostName: string;
+  mapId: MapId;
 }
 
 export type ClientMessage =
@@ -121,6 +125,10 @@ export type ClientMessage =
   | {
       type: 'set_ready';
       ready: boolean;
+    }
+  | {
+      type: 'select_map';
+      mapId: MapId;
     }
   | {
       type: 'select_skin';
@@ -393,6 +401,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (msg.type === 'set_ready') {
     if (typeof msg.ready !== 'boolean') return null;
     return { type: 'set_ready', ready: msg.ready };
+  }
+
+  if (msg.type === 'select_map') {
+    if (typeof msg.mapId !== 'string' || !GAME_MAPS.some((map) => map.id === msg.mapId)) return null;
+    return { type: 'select_map', mapId: msg.mapId as MapId };
   }
 
   if (msg.type === 'select_skin') {

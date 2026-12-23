@@ -72,7 +72,13 @@ export class RemoteInterpolator {
       }
     }
 
-    const last = this.samples[this.samples.length - 1];
+    let last: WorldSnapshotSample | undefined = this.samples[this.samples.length - 1];
+    // Snap on checkpoint recovery or a map restart; interpolating would fly the raft
+    // across a long stretch of canyon and briefly mislead the follow camera.
+    if (last && (raft.respawnCount !== last.raft.respawnCount || raft.time + 0.1 < last.raft.time)) {
+      this.samples.length = 0;
+      last = undefined;
+    }
     if (!last || serverTime > last.serverTime) {
       this.samples.push({ serverTime, raft, players: playerMap });
       if (this.samples.length > MAX_SNAPSHOT_HISTORY) {
@@ -130,7 +136,10 @@ export class RemoteInterpolator {
         omega: lerp(older.raft.omega, newer.raft.omega, t),
         tiltX: lerp(older.raft.tiltX, newer.raft.tiltX, t),
         tiltZ: lerp(older.raft.tiltZ, newer.raft.tiltZ, t),
-        time: lerp(older.raft.time, newer.raft.time, t)
+        time: lerp(older.raft.time, newer.raft.time, t),
+        falling: newer.raft.falling,
+        fallStartY: newer.raft.fallStartY,
+        respawnCount: newer.raft.respawnCount
       };
 
       const remotePlayers: RenderablePlayer[] = [];

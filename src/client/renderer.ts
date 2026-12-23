@@ -354,7 +354,8 @@ export class BoatWorldRenderer {
     this.activeMapDef = mapDef;
     this.scene.background = new THREE.Color(mapDef.theme.skyColor);
     this.scene.fog = new THREE.Fog(mapDef.theme.fogColor, 65, 220);
-    (this.oceanMesh.material as THREE.MeshLambertMaterial).color.set(mapDef.theme.waterColor);
+    (this.oceanMesh.material as THREE.MeshLambertMaterial).color.set(mapDef.edgeBehavior === 'fall' ? '#745b88' : mapDef.theme.waterColor);
+    this.oceanMesh.position.y = mapDef.edgeBehavior === 'fall' ? -26 : -18;
     this.renderer.setClearColor(mapDef.theme.skyColor);
 
     this.activeMapHandle = createMapScene(mapDef);
@@ -584,7 +585,7 @@ export class BoatWorldRenderer {
     const desiredZ = raft.z + effectiveDist + lookAheadZ * 0.15;
 
     // Keep camera inside canyon lane so cliffs behind a sharp bend never block view
-    if (this.activeMapDef) {
+    if (this.activeMapDef && this.activeMapDef.edgeBehavior !== 'fall') {
       const camRiver = sampleRiverCorridors(
         desiredX,
         desiredZ,
@@ -602,8 +603,9 @@ export class BoatWorldRenderer {
     const desiredTargetY = raft.y + 0.3;
     const desiredTargetZ = raft.z - cfg.forwardTargetOffset + lookAheadZ;
 
-    const smoothPos = 1 - Math.exp(-5.8 * dt);
-    const smoothTarget = 1 - Math.exp(-7.2 * dt);
+    const snap = Math.hypot(desiredTargetX - this.cameraTarget.x, desiredTargetY - this.cameraTarget.y, desiredTargetZ - this.cameraTarget.z) > 18;
+    const smoothPos = snap ? 1 : 1 - Math.exp(-5.8 * dt);
+    const smoothTarget = snap ? 1 : 1 - Math.exp(-7.2 * dt);
 
     this.cameraPos.x += (desiredX - this.cameraPos.x) * smoothPos;
     this.cameraPos.y += (desiredY - this.cameraPos.y) * smoothPos;

@@ -11,7 +11,7 @@ import {
   PLAYER_PHYSICS,
   PLAYER_THEMES
 } from '../shared/constants.js';
-import { DEFAULT_MAP_ID, MapId, getMapById } from '../shared/maps.js';
+import { DEFAULT_MAP_ID, GAME_MAPS, MapId, getMapById } from '../shared/maps.js';
 import { buildModeSwitchUrl, connectionModeForOrigin, normalizeServerOrigin, type ConnectionMode } from '../shared/connectionMode.js';
 import type {
   InputState,
@@ -109,6 +109,10 @@ const lobbyCustomizeBtn = document.getElementById('lobby-customize-btn') as HTML
 const lobbyRosterList = document.getElementById('lobby-roster-list') as HTMLElement;
 const skinHostHint = document.getElementById('skin-host-hint') as HTMLElement;
 const skinSelector = document.getElementById('skin-selector') as HTMLElement;
+const mapSelector = document.getElementById('map-selector') as HTMLSelectElement;
+const mapDifficulty = document.getElementById('map-difficulty') as HTMLElement;
+const mapDescription = document.getElementById('map-description') as HTMLElement;
+const mapStatus = document.getElementById('map-fall-status') as HTMLElement;
 const hostSettingsBox = document.getElementById('host-settings-box') as HTMLElement;
 const settingDamageChk = document.getElementById('setting-damage-chk') as HTMLInputElement;
 const settingLivesSel = document.getElementById('setting-lives-sel') as HTMLSelectElement;
@@ -311,7 +315,7 @@ function isBlockingOverlayVisible(): boolean {
 }
 
 function readInputState(raftAngle: number): InputState {
-  if (isTypingInField() || isBlockingOverlayVisible() || matchPhase !== 'racing') {
+  if (isTypingInField() || isBlockingOverlayVisible() || matchPhase !== 'racing' || latestRaft.falling) {
     return { moveX: 0, moveZ: 0, fart: false };
   }
 
@@ -766,7 +770,7 @@ function renderActiveLobbies(lobbies: LobbySummary[]): void {
     title.textContent = `${lobby.name} (${lobby.code})`;
     const meta = document.createElement('span');
     meta.className = 'lobby-row-meta';
-    meta.textContent = `Host: ${lobby.hostName} • ${lobby.playerCount}/${lobby.maxPlayers} • ${lobby.phase.toUpperCase()}`;
+    meta.textContent = `Host: ${lobby.hostName} • ${lobby.playerCount}/${lobby.maxPlayers} • ${lobby.phase.toUpperCase()} • ${getMapById(lobby.mapId).name}`;
     info.append(title, meta);
 
     const btn = document.createElement('button');
@@ -802,6 +806,11 @@ function renderLobbyUI(): void {
   const allReady =
     connectedParticipants.length >= 2 && connectedParticipants.every((p) => p.ready);
 
+  const activeMap = getMapById(currentMapId);
+  mapSelector.value = currentMapId;
+  mapSelector.disabled = !isHost;
+  mapDifficulty.textContent = `${activeMap.difficulty} • ${activeMap.targetTime}`;
+  mapDescription.textContent = activeMap.summary;
   lobbyTitle.textContent = currentLobbyName;
   lobbyCodeBadge.textContent = currentRoomCode;
   lobbyCountBadge.textContent = `${connectedParticipants.length} / ${maxPlayers} Players`;
@@ -824,7 +833,7 @@ function renderLobbyUI(): void {
   startGameBtn.disabled = !allReady;
 
   if (connectedParticipants.length < 2) {
-    lobbyStatusText.textContent = 'Need at least 2 connected players to start Cliffhanger.';
+    lobbyStatusText.textContent = `Need at least 2 connected players to start ${activeMap.name}.`;
   } else if (!allReady) {
     const waiting = connectedParticipants.filter((p) => !p.ready).length;
     lobbyStatusText.textContent = `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to ready up...`;
@@ -982,10 +991,10 @@ function renderPostgameUI(): void {
   const activeMap = getMapById(currentMapId);
 
   postgameTitle.textContent =
-    raceResult === 'won' ? 'CLIFFHANGER CONQUERED!' : 'WIPEOUT — OUT OF LIVES!';
+    raceResult === 'won' ? `${activeMap.name.toUpperCase()} CONQUERED!` : 'WIPEOUT — OUT OF LIVES!';
   postgameSubtitle.textContent =
     raceResult === 'won'
-      ? 'Your crew made it to the canyon finish gate!'
+      ? `Your crew made it to the ${activeMap.name} finish gate!`
       : 'The floating ring ran out of shared lives!';
   postgameHostBadge.textContent = isHost ? 'You are Host' : 'Party Results';
 
@@ -1131,6 +1140,7 @@ function updateRaceHud(): void {
   raceProgressFill.style.transform = `scaleX(${Math.max(0, Math.min(1, raceProgress)).toFixed(3)})`;
   racePct.textContent = `${Math.round(raceProgress * 100)}%`;
   raceTimer.textContent = `${(matchElapsedMs / 1000).toFixed(1)}s`;
+  mapStatus.hidden = !latestRaft.falling;
 }
 
 let damageFlashTimer: number | null = null;
@@ -1160,6 +1170,7 @@ const netClient = new NetClient({
     maxPlayers = msg.maxPlayers;
     serverTickRate = msg.tickRate;
     matchPhase = msg.phase;
+    if (currentMapId !== msg.mapId) interpolator.clear();
     currentMapId = msg.mapId;
     currentSkin = msg.buoySkin;
     lobbySettings = msg.settings;
@@ -1192,6 +1203,7 @@ const netClient = new NetClient({
     serverTickRate = msg.actualTickRate;
     matchPhase = msg.phase;
     raceResult = msg.raceResult;
+    if (currentMapId !== msg.mapId) interpolator.clear();
     currentMapId = msg.mapId;
     currentSkin = msg.buoySkin;
     lobbySettings = msg.settings;
@@ -1293,6 +1305,12 @@ function scheduleAutoReconnect(): void {
 }
 
 // Button handlers
+for (const map of GAME_MAPS) {
+  const option = document.createElement('option');
+  option.value = map.id; option.textContent = `${map.name} — ${map.difficulty}`;
+  mapSelector.appendChild(option);
+}
+mapSelector.addEventListener('change', () => { netClient.sendSelectMap(mapSelector.value as MapId); });
 createLobbyBtn.addEventListener('click', () => {
   syncCustNameFromMenu();
   menuError.hidden = true;
@@ -1544,7 +1562,7 @@ function frame(now: number): void {
   }
 
   // Use immediate local prediction and interpolated remote fart state; no new network traffic.
-  fartAudio.update(players, now, inRoom && matchPhase === 'racing' && netClient.isOpen());
+  fartAudio.update(players, now, inRoom && matchPhase === 'racing' && netClient.isOpen() && !latestRaft.falling);
   const activeRaft = inRoom ? world.raft : latestRaft;
   renderer.render(
     activeRaft,

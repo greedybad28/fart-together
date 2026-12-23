@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fart-together-v4';
+const CACHE_NAME = 'fart-together-v5';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',

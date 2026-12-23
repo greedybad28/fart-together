@@ -490,6 +490,7 @@ export interface CollisionOutcome {
   raft: RaftState;
   hitDamage: boolean;
   hitObstacleId: string | null;
+  fellOff?: boolean;
   impactPoint: { x: number; z: number } | null;
 }
 

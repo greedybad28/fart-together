@@ -612,3 +612,56 @@ test('separate LAN and public servers keep independent room codes and lobby list
     await Promise.all([lan.close(), online.close()]);
   }
 });
+
+test('host selects Skyfall Ridge; cliff falls cost one shared life and recover at last checkpoint', async () => {
+  const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const sockets: WebSocket[] = [];
+  try {
+    const host = await connectClient(running.port, 'skyfall_host');
+    const mate = await connectClient(running.port, 'skyfall_mate');
+    sockets.push(host.ws, mate.ws);
+    host.ws.send(JSON.stringify({ type: 'create_lobby', sessionId: host.sessionId, customization: makeCust('Host', 0) }));
+    const w = await host.nextMessage(m => m.type === 'welcome');
+    assert.equal(w.type, 'welcome'); if (w.type !== 'welcome') throw new Error('Missing welcome');
+    mate.ws.send(JSON.stringify({ type: 'join_lobby', sessionId: mate.sessionId, roomCode: w.roomCode, customization: makeCust('Mate', 1) }));
+    await mate.nextMessage(m => m.type === 'welcome');
+    mate.ws.send(JSON.stringify({ type: 'select_map', mapId: 'skyfall_ridge' }));
+    const denied = await mate.nextMessage(m => m.type === 'error');
+    assert.ok(denied.type === 'error' && denied.code === 'NOT_HOST');
+    host.ws.send(JSON.stringify({ type: 'select_map', mapId: 'skyfall_ridge' }));
+    const chosen = await mate.nextMessage(m => m.type === 'snapshot' && m.mapId === 'skyfall_ridge');
+    assert.ok(chosen.type === 'snapshot' && chosen.raft.y === 38 && chosen.players.every(p => !p.ready));
+    host.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    mate.ws.send(JSON.stringify({ type: 'set_ready', ready: true }));
+    await host.nextMessage(m => m.type === 'snapshot' && m.players.length === 2 && m.players.every(p => p.ready));
+    host.ws.send(JSON.stringify({ type: 'start_match' }));
+    await mate.nextMessage(m => m.type === 'snapshot' && m.phase === 'racing');
+    const room = running.gameServer.getRoom(w.roomCode);
+    assert.ok(room);
+    const cp = getMapById('skyfall_ridge').checkpoints[0];
+    room.raft = { ...room.raft, x: cp.x, y: cp.y, z: cp.z, vx: 0, vz: 0 };
+    await mate.nextMessage(m => m.type === 'snapshot' && m.checkpointIndex === 1);
+    for (const player of room.players.values()) player.state.gas = 15;
+
+    for (let expected = 2; expected >= 0; expected--) {
+      room.raft = { ...room.raft, x: 100, y: cp.y, z: cp.z, vx: 1, vz: 0 };
+      await mate.nextMessage(m => m.type === 'snapshot' && m.raft.falling === true && m.lives === expected + 1);
+      const result = await mate.nextMessage(m => m.type === 'snapshot' && m.lives === expected, 4000);
+      assert.equal(result.type, 'snapshot');
+      if (result.type !== 'snapshot') throw new Error('Missing fall result');
+      if (expected > 0) {
+        assert.equal(result.checkpointIndex, 1);
+        assert.equal(result.raft.falling, undefined);
+        assert.ok(Math.hypot(result.raft.x - cp.x, result.raft.z - cp.z) < 0.1);
+        assert.ok(result.players.every(p => p.gas < 100), 'Fall must not refill fuel');
+        assert.equal(result.phase, 'racing');
+      } else {
+        assert.equal(result.phase, 'gameover');
+        assert.equal(result.raceResult, 'lost');
+      }
+    }
+  } finally {
+    for (const ws of sockets) ws.terminate();
+    await running.close();
+  }
+});

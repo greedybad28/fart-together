@@ -1,7 +1,7 @@
 import type { ObstacleDef } from './obstacles.js';
 import type { RiverWaypoint } from './river.js';
 
-export type MapId = 'cliffhanger';
+export type MapId = 'cliffhanger' | 'skyfall_ridge';
 
 export interface CheckpointDef {
   id: string;
@@ -19,17 +19,18 @@ export interface MapTheme {
   waterColor: string;
   bankColor: string;
   cliffColor: string;
-  sceneryKind: 'canyon';
+  sceneryKind: 'canyon' | 'skyfall';
 }
 
 export interface GameMapDef {
   id: MapId;
   name: string;
-  difficulty: 'Hard';
+  difficulty: 'Hard' | 'Extreme';
   targetTime: string;
   sectionCount: number;
   summary: string;
   startZ: number;
+  edgeBehavior?: 'bounce' | 'fall';
   finishX: number;
   finishY: number;
   finishZ: number;
@@ -208,6 +209,82 @@ export const GAME_MAPS: readonly GameMapDef[] = [
       { id: 'ch-s20-bmp', type: 'bouncing_bumper', kind: 'inflatable', x: 7.5, y: 0, z: -1134, radius: 1.55, ampX: 5.0, ampZ: 0, speed: 1.45, phase: 0.4, bounceSpeed: 9.2, dangerous: true },
       // S21: Final cliffside sprint -> S22 Finish gate at z = -1150
       { id: 'ch-s21-boost', type: 'current_zone', kind: 'boost', x: 6, y: 0, z: -1142, width: 10, depth: 14, forceX: 0, forceZ: -140 }
+    ]
+  },
+  {
+    id: 'skyfall_ridge',
+    name: 'Skyfall Ridge',
+    difficulty: 'Extreme',
+    targetTime: '6–9 min',
+    sectionCount: 15,
+    summary: 'A narrow water trail carved along a towering amber cliff with exposed drop-offs. Balance the raft around hairpins, wind gusts and gates. Fall off and the crew loses a life, then returns to its last checkpoint.',
+    startZ: 0,
+    edgeBehavior: 'fall',
+    finishX: 4,
+    finishY: 12,
+    finishZ: -720,
+    finishRadius: 6.2,
+    waterDragMultiplier: 1.03,
+    angularDragMultiplier: 1.04,
+    theme: {
+      skyColor: '#f8cda1', fogColor: '#e7b4ba', waterColor: '#16b8c5',
+      bankColor: '#b45309', cliffColor: '#864657', sceneryKind: 'skyfall'
+    },
+    waypoints: [
+      { x: 0, y: 38, z: 15, halfWidth: 11 },
+      { x: 0, y: 38, z: -35, halfWidth: 9 },
+      { x: -16, y: 38, z: -75, halfWidth: 7.5 },
+      { x: -23, y: 38, z: -113, halfWidth: 6.8 },
+      { x: 5, y: 38, z: -157, halfWidth: 7.1 },
+      { x: 26, y: 37, z: -201, halfWidth: 8.8 },
+      { x: 24, y: 34, z: -243, halfWidth: 7.4, isSlide: true },
+      { x: -5, y: 31, z: -286, halfWidth: 8.5, isWaterfall: true },
+      { x: -29, y: 31, z: -329, halfWidth: 6.8 },
+      { x: -8, y: 31, z: -378, halfWidth: 9.3 },
+      { x: 25, y: 29, z: -429, halfWidth: 7.3 },
+      { x: 30, y: 27, z: -468, halfWidth: 6.7 },
+      { x: 6, y: 25, z: -516, halfWidth: 8.5 },
+      { x: -24, y: 25, z: -561, halfWidth: 7.1 },
+      { x: -27, y: 21, z: -603, halfWidth: 9, isWaterfall: true },
+      { x: 3, y: 15, z: -652, halfWidth: 8.6, isSlide: true },
+      { x: 14, y: 12, z: -690, halfWidth: 7.4 },
+      { x: 4, y: 12, z: -725, halfWidth: 11 }
+    ],
+    challengeSigns: [
+      { name: 'SKYFALL RIDGE', hint: 'No walls. The edge is real!', x: 0, y: 38, z: -24 },
+      { name: 'THE RAZOR BEND', hint: 'Keep the ring in the channel', x: -23, y: 38, z: -113 },
+      { name: 'GUST ALLEY', hint: 'Steer against the crosswind', x: 26, y: 37, z: -201 },
+      { name: 'LOCK OF DOOM', hint: 'Wait for the opening', x: -8, y: 31, z: -378 },
+      { name: 'SNAKE RIDGE', hint: 'Tight turns and open drops', x: 30, y: 27, z: -468 },
+      { name: 'THE LAST LEAP', hint: 'Survive the downhill sprint', x: -27, y: 21, z: -603 }
+    ],
+    checkpoints: [
+      { id: 'sf-cp1', x: -23, y: 38, z: -113, radius: 3.8 },
+      { id: 'sf-cp2', x: 26, y: 37, z: -201, radius: 3.8 },
+      { id: 'sf-cp3', x: -29, y: 31, z: -329, radius: 3.8 },
+      { id: 'sf-cp4', x: 30, y: 27, z: -468, radius: 3.8 },
+      { id: 'sf-cp5', x: -24, y: 25, z: -561, radius: 3.8 },
+      { id: 'sf-cp6', x: 14, y: 12, z: -690, radius: 3.8 }
+    ],
+    obstacles: [
+      { id: 'sf-rock-1', type: 'static_circle', kind: 'rock', x: -6.2, y: 38, z: -66, radius: 1.3, dangerous: true },
+      { id: 'sf-rock-2', type: 'static_circle', kind: 'rock', x: -27, y: 38, z: -99, radius: 1.3, dangerous: true },
+      { id: 'sf-sweeper', type: 'rotating_bar', kind: 'paddle', x: 15.2, y: 38, z: -163, length: 5.2, thickness: 1.0, speed: 1.2, phase: 0.5, dangerous: true },
+      { id: 'sf-bumper-1', type: 'bouncing_bumper', kind: 'inflatable', x: 21, y: 37, z: -186, radius: 1.25, ampX: 3.8, speed: 1.15, bounceSpeed: 9.4, dangerous: true },
+      { id: 'sf-gust-1', type: 'current_zone', kind: 'wave', x: 25, y: 35, z: -225, width: 16, depth: 32, forceX: 58, forceZ: -30, waveFreq: 1.25 },
+      { id: 'sf-slide', type: 'current_zone', kind: 'waterfall', x: 10, y: 33, z: -263, width: 14, depth: 25, forceX: -30, forceZ: -105 },
+      { id: 'sf-hammer', type: 'swinging_pendulum', kind: 'hammer', pivotX: -17, pivotY: 31, pivotZ: -304, armLength: 6.8, maxAngle: 0.7, speed: 1.2, radius: 1.3, phase: 1.2, dangerous: true },
+      { id: 'sf-rock-3', type: 'static_circle', kind: 'rock', x: -29, y: 31, z: -341, radius: 1.3, dangerous: true },
+      { id: 'sf-gate-1', type: 'timed_gate', kind: 'pirate_gate', x: -15, y: 31, z: -362, maxGap: 12.8, leafWidth: 5.8, depth: 1.5, period: 6.5, phase: 0, dangerous: true },
+      { id: 'sf-whirl', type: 'whirlpool', kind: 'whirlpool', x: 0, y: 30, z: -393, radius: 9, pullForce: 65, swirlForce: 100, swirlDir: -1 },
+      { id: 'sf-gust-2', type: 'current_zone', kind: 'wave', x: 21, y: 29, z: -419, width: 14, depth: 23, forceX: -62, forceZ: -15, waveFreq: 1.75 },
+      { id: 'sf-rock-4', type: 'static_circle', kind: 'rock', x: 32, y: 28, z: -450, radius: 1.2, dangerous: true },
+      { id: 'sf-gate-2', type: 'timed_gate', kind: 'bamboo_gate', x: 15, y: 26, z: -498, maxGap: 12.2, leafWidth: 5.5, depth: 1.6, period: 7.8, phase: 2.1, dangerous: true },
+      { id: 'sf-paddle-2', type: 'rotating_bar', kind: 'log', x: -1, y: 25, z: -535, length: 5.3, thickness: 1, speed: -1.4, phase: 0.7, dangerous: true },
+      { id: 'sf-boulder', type: 'falling_rock', kind: 'falling_rock', x: -29, y: 23, z: -580, radius: 1.4, period: 5.2, phase: 0.4, dangerous: true },
+      { id: 'sf-downhill', type: 'current_zone', kind: 'boost', x: -12, y: 18, z: -628, width: 16, depth: 30, forceX: 35, forceZ: -125 },
+      { id: 'sf-final-bumper', type: 'bouncing_bumper', kind: 'inflatable', x: 9, y: 14, z: -666, radius: 1.2, ampX: 4.2, speed: 1.5, phase: 0.7, bounceSpeed: 9.8, dangerous: true },
+      { id: 'sf-final-rock', type: 'static_circle', kind: 'rock', x: 5, y: 12, z: -704, radius: 1.2, dangerous: true }
     ]
   }
 ];

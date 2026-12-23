@@ -204,7 +204,8 @@ export class GameServer {
         maxPlayers: MAX_PLAYERS,
         phase: room.phase,
         buoySkin: room.buoySkin,
-        hostName: host?.name ?? 'Party'
+        hostName: host?.name ?? 'Party',
+        mapId: room.mapId
       });
     }
     return list;
@@ -332,7 +333,7 @@ export class GameServer {
 
         player.state = stepPlayerInSector(
           player.state,
-          input,
+          room.raft.falling ? EMPTY_INPUT : input,
           player.sectorIndex,
           room.sectorCount,
           FIXED_DT
@@ -361,12 +362,20 @@ export class GameServer {
       );
       room.raft = outcome.raft;
 
+      if (outcome.fellOff) {
+        if (room.phase === 'racing') this.handleCliffFall(room, map, nowMs);
+        else room.raft = createInitialRaftState(map);
+        continue;
+      }
+
       if (room.phase === 'racing') {
         room.distanceTravelled += Math.hypot(room.raft.x - prevX, room.raft.z - prevZ);
         room.invulnerableMs = Math.max(0, room.invulnerableMs - FIXED_DT * 1000);
         if (room.invulnerableMs < 0.05) {
           room.invulnerableMs = 0;
         }
+
+        if (room.raft.falling) continue;
 
         const triggeredGameOver = this.applyCentralizedObstacleDamage(room, outcome, nowMs);
         if (triggeredGameOver) {
@@ -390,6 +399,29 @@ export class GameServer {
         }
       }
     }
+  }
+
+  /** Exposed cliff edges consume one shared life after the visible fall. */
+  private handleCliffFall(room: LobbyRoom, map: GameMapDef, nowMs: number): void {
+    room.lives = Math.max(0, room.lives - 1);
+    room.invulnerableMs = COLLISION_INVULN_MS;
+    this.broadcastNotification(room, 'life_lost', `Over the cliff! ${room.lives} ${room.lives === 1 ? 'life' : 'lives'} left`);
+    if (room.lives === 0) {
+      room.phase = 'gameover';
+      room.raceResult = 'lost';
+      room.finishTimeMs = nowMs - room.matchStartTimeMs;
+      return;
+    }
+    const checkpoint = room.checkpointIndex > 0 ? map.checkpoints[room.checkpointIndex - 1] : undefined;
+    const safe = createInitialRaftState(map);
+    room.raft = { ...safe, ...(checkpoint ? { x: checkpoint.x, y: checkpoint.y, z: checkpoint.z } : {}),
+      time: room.raft.time, respawnCount: (room.raft.respawnCount ?? 0) + 1 };
+    for (const player of room.players.values()) {
+      player.state.isFarting = false;
+      player.lastInput = EMPTY_INPUT;
+      player.inputQueue = [];
+    }
+    this.broadcastSnapshot(room);
   }
 
   /**
@@ -570,6 +602,17 @@ export class GameServer {
         case 'set_ready':
           if (room.phase !== 'lobby' || player.spectating) return;
           player.ready = msg.ready;
+          this.broadcastSnapshot(room);
+          break;
+        case 'select_map':
+          if (!this.requireHost(room, player, ws)) return;
+          if (room.phase !== 'lobby' || room.mapId === msg.mapId) return;
+          room.mapId = msg.mapId;
+          room.raft = createInitialRaftState(getMapById(room.mapId));
+          room.checkpointIndex = 0;
+          room.distanceTravelled = 0;
+          for (const p of room.players.values()) p.ready = false;
+          this.broadcastNotification(room, 'settings_changed', `Map selected: ${getMapById(room.mapId).name}. Ready up again!`);
           this.broadcastSnapshot(room);
           break;
         case 'select_skin':
@@ -952,7 +995,7 @@ export class GameServer {
       slot.totalFartMs = 0;
     }
 
-    room.raft = createInitialRaftState();
+    room.raft = createInitialRaftState(getMapById(room.mapId));
     room.checkpointIndex = 0;
     room.distanceTravelled = 0;
     room.lives = room.settings.livesMax;
@@ -988,7 +1031,7 @@ export class GameServer {
     room.countdownMs = 0;
     room.matchStartTimeMs = 0;
     room.finishTimeMs = null;
-    room.raft = createInitialRaftState();
+    room.raft = createInitialRaftState(getMapById(room.mapId));
     this.recalculateLobbyArcs(room, true);
     this.broadcastSnapshot(room);
   }

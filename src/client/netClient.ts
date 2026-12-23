@@ -1,5 +1,6 @@
 import { BuoySkinId, PING_INTERVAL_MS } from '../shared/constants.js';
 import { getWebSocketUrl } from './config.js';
+import type { MapId } from '../shared/maps.js';
 import {
   ClientMessage,
   LobbySettings,
@@ -133,6 +134,10 @@ export class NetClient {
 
   sendReady(ready: boolean): void {
     this.send({ type: 'set_ready', ready });
+  }
+
+  sendSelectMap(mapId: MapId): void {
+    this.send({ type: 'select_map', mapId });
   }
 
   sendSelectSkin(buoySkin: BuoySkinId): void {

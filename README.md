@@ -1,6 +1,6 @@
 # Fart Together — Cliffhanger Multiplayer Party
 
-A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friends on the same Wi-Fi network.
+A mobile-first, Mini Militia-inspired 3D cartoon party game for 2–8 friends over LAN or a shared online server.
 
 ## Features
 
@@ -11,6 +11,7 @@ A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friend
 - **Player Customization & 9 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 9 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Crispy Vada`, `Toxic Tube`, `Captain Ring`, `Watermelon Splash`, `Cosmic UFO`, `Choco Waffle`).
 - **Phone-First Camera, Screen Labels & Touch Controls**: Aspect-normalized chase camera keeps the buoy at ~29–31% of smartphone screen width (group ~39–41%), paired with crisp `18–22px` screen-space player names, `126px` virtual joystick, `108px` `FART` button, and live heart damage flash.
 - **Dynamic Host Transfer & Migration**: Manual host transfer (`⋮` -> **Make Host**) with confirmation, plus automatic host migration after a 5-second disconnect grace window to the longest-connected player without interrupting the race.
+- **Skyfall Ridge (draft)**: a second 720m elevated cliff course with open drop-offs, winding narrow ledges, gusts and timed gates. The host can select either map. Over the edge, the raft falls; the whole party loses one shared life and respawns at the previous checkpoint, without a gas refill.
 - **Cliffhanger Challenge Pass**: Eight signposted zones with tighter S-bends, alternating rocks, three staggered lock gates, cross-current rapids, a new rotating sweeper and a falling-rock cave. No checkpoint refills or crew signal mechanics.
 - **Obstacle Validation & Physics Traversal**: All **Cliffhanger** sections use `EFFECTIVE_BUOY_DIAMETER` (`6.75m`) minimum passage rules (`>= 1.35x`), bright hazard warnings on damaging traps, non-lethal riverbank/rock bounces, an in-game `Debug` collider overlay (`?debug=1`), and automated 2/3/8-player physics traversal tests.
 
