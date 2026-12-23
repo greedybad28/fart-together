@@ -808,7 +808,7 @@ test('Skyfall Ridge is distinct, has navigable passages, and airborne raft drops
   assert.equal(validation.issues.length, 0, JSON.stringify(validation.issues));
   let raft = createInitialRaftState(map);
   assert.equal(raft.y, 38);
-  // A significant overhang at the exposed lip enters a ballistic fall.
+  // Crossing the actual visible lip enters a ballistic fall.
   raft = { ...raft, x: 14, vx: 3, z: -10 };
   let outcome = stepRaftPhysicsDetailed(raft, [], FIXED_DT, map);
   assert.ok(outcome.raft.falling);

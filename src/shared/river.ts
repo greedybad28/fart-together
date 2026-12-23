@@ -189,3 +189,90 @@ export function applyRiverBankContainment(raft: RaftState, sample: RiverSample):
 
   return { ...raft, x, z, vx, vz };
 }
+
+// The exposed deck is a continuous, triangulated ribbon. The game renderer and
+// the authoritative/predicted physics both use these exact edge vertices.
+export interface RiverDeckVertex { x: number; y: number; z: number; }
+export type RiverDeckTriangle = readonly [RiverDeckVertex, RiverDeckVertex, RiverDeckVertex];
+export interface OpenRiverDeck {
+  left: readonly RiverDeckVertex[];
+  right: readonly RiverDeckVertex[];
+  triangles: readonly RiverDeckTriangle[];
+}
+const openDeckCache = new WeakMap<readonly RiverWaypoint[], OpenRiverDeck>();
+
+export function getOpenRiverDeck(waypoints: readonly RiverWaypoint[]): OpenRiverDeck {
+  const cached = openDeckCache.get(waypoints);
+  if (cached) return cached;
+  const left: RiverDeckVertex[] = [], right: RiverDeckVertex[] = [];
+  const triangles: RiverDeckTriangle[] = [];
+  for (let i = 0; i < waypoints.length; i++) {
+    const p = waypoints[i], a = waypoints[Math.max(0, i - 1)], b = waypoints[Math.min(waypoints.length - 1, i + 1)];
+    const dx = b.x - a.x, dz = b.z - a.z, length = Math.max(0.001, Math.hypot(dx, dz));
+    const rx = -dz / length * p.halfWidth, rz = dx / length * p.halfWidth;
+    left.push({ x: p.x - rx, y: p.y, z: p.z - rz });
+    right.push({ x: p.x + rx, y: p.y, z: p.z + rz });
+  }
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    triangles.push([left[i], right[i], right[i + 1]], [left[i], right[i + 1], left[i + 1]]);
+  }
+  const deck = { left, right, triangles };
+  openDeckCache.set(waypoints, deck);
+  return deck;
+}
+
+function crossXZ(a: Pick<RiverDeckVertex, 'x' | 'z'>, b: Pick<RiverDeckVertex, 'x' | 'z'>, p: Pick<RiverDeckVertex, 'x' | 'z'>): number {
+  return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+}
+
+/** Includes the visible edge itself. Falling begins only outside the rendered surface. */
+export function isOnOpenRiverDeck(x: number, z: number, waypoints: readonly RiverWaypoint[]): boolean {
+  const point = { x, z };
+  for (const [a, b, c] of getOpenRiverDeck(waypoints).triangles) {
+    if (z < Math.min(a.z, b.z, c.z) - 0.00001 || z > Math.max(a.z, b.z, c.z) + 0.00001 ||
+        x < Math.min(a.x, b.x, c.x) - 0.00001 || x > Math.max(a.x, b.x, c.x) + 0.00001) continue;
+    const sign = Math.sign(crossXZ(a, b, c));
+    if (sign && crossXZ(a, b, point) * sign >= -0.00001 &&
+        crossXZ(b, c, point) * sign >= -0.00001 &&
+        crossXZ(c, a, point) * sign >= -0.00001) return true;
+  }
+  return false;
+}
+
+/** Clip a flat decal to the real water ribbon, preserving the deck's slope at each vertex. */
+export function clipOpenRiverDeck(
+  waypoints: readonly RiverWaypoint[],
+  polygon: readonly Pick<RiverDeckVertex, 'x' | 'z'>[]
+): RiverDeckTriangle[] {
+  if (polygon.length < 3) return [];
+  let area = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+    area += a.x * b.z - a.z * b.x;
+  }
+  const sign = Math.sign(area);
+  if (!sign) return [];
+  const result: RiverDeckTriangle[] = [];
+  for (const triangle of getOpenRiverDeck(waypoints).triangles) {
+    let vertices: RiverDeckVertex[] = [...triangle];
+    for (let i = 0; i < polygon.length && vertices.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      const next: RiverDeckVertex[] = [];
+      for (let j = 0; j < vertices.length; j++) {
+        const p = vertices[j], q = vertices[(j + 1) % vertices.length];
+        const dp = crossXZ(a, b, p) * sign, dq = crossXZ(a, b, q) * sign;
+        const pInside = dp >= -0.0000001, qInside = dq >= -0.0000001;
+        if (pInside) next.push(p);
+        if (pInside !== qInside) {
+          const t = Math.max(0, Math.min(1, dp / (dp - dq)));
+          next.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t });
+        }
+      }
+      vertices = next;
+    }
+    for (let i = 1; i + 1 < vertices.length; i++) {
+      if (Math.abs(crossXZ(vertices[0], vertices[i], vertices[i + 1])) > 1e-8) result.push([vertices[0], vertices[i], vertices[i + 1]]);
+    }
+  }
+  return result;
+}

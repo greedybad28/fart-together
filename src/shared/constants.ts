@@ -22,8 +22,6 @@ export const PLAYER_HANG_EXTENT = 0.92;
 export const COMBINED_BUOY_RADIUS = BUOY_GRIP_RADIUS + PLAYER_HANG_EXTENT;
 export const EFFECTIVE_BUOY_RADIUS = COMBINED_BUOY_RADIUS;
 export const EFFECTIVE_BUOY_DIAMETER = EFFECTIVE_BUOY_RADIUS * 2;
-// The buoy tips once its centre is within this distance of an exposed lip.
-export const CLIFF_EDGE_SUPPORT_MARGIN = COMBINED_BUOY_RADIUS * 0.45;
 
 export const RAFT = {
   ringRadius: BUOY_RING_RADIUS,

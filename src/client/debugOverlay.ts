@@ -15,7 +15,7 @@ import {
   isDangerousObstacle
 } from '../shared/obstacles.js';
 import type { RaftState } from '../shared/protocol.js';
-import { sampleRiverCorridors } from '../shared/river.js';
+import { getOpenRiverDeck, sampleRiverCorridors } from '../shared/river.js';
 import { raftLocalToWorld } from '../shared/simulation.js';
 import type { RenderablePlayer } from './interpolation.js';
 
@@ -130,10 +130,18 @@ export class DebugOverlayController {
       return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
     };
 
-    this.mapGroup.add(buildBankPoly(-1, 0, this.bankMat));
-    this.mapGroup.add(buildBankPoly(1, 0, this.bankMat));
-    this.mapGroup.add(buildBankPoly(-1, EFFECTIVE_BUOY_RADIUS, this.innerBankMat));
-    this.mapGroup.add(buildBankPoly(1, EFFECTIVE_BUOY_RADIUS, this.innerBankMat));
+    if (map.edgeBehavior === 'fall') {
+      const deck = getOpenRiverDeck(map.waypoints);
+      for (const side of [deck.left, deck.right]) {
+        this.mapGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(
+          side.map(p => new THREE.Vector3(p.x, p.y + 0.35, p.z))), this.bankMat));
+      }
+    } else {
+      this.mapGroup.add(buildBankPoly(-1, 0, this.bankMat));
+      this.mapGroup.add(buildBankPoly(1, 0, this.bankMat));
+      this.mapGroup.add(buildBankPoly(-1, EFFECTIVE_BUOY_RADIUS, this.innerBankMat));
+      this.mapGroup.add(buildBankPoly(1, EFFECTIVE_BUOY_RADIUS, this.innerBankMat));
+    }
 
     // 2. Checkpoints activation radius
     for (const cp of map.checkpoints) {

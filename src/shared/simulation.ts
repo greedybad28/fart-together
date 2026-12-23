@@ -1,4 +1,4 @@
-import { CLIFF_EDGE_SUPPORT_MARGIN, PLAYER_PHYSICS, RAFT } from './constants.js';
+import { PLAYER_PHYSICS, RAFT } from './constants.js';
 import type { GameMapDef } from './maps.js';
 import {
   CollisionOutcome,
@@ -6,7 +6,7 @@ import {
   resolveObstacleCollisionsDetailed
 } from './obstacles.js';
 import type { InputState, PlayerSimState, RaftState } from './protocol.js';
-import { applyRiverBankContainment, sampleRiverCorridors } from './river.js';
+import { applyRiverBankContainment, isOnOpenRiverDeck, sampleRiverCorridors } from './river.js';
 
 export interface SectorBounds {
   index: number;
@@ -373,14 +373,15 @@ export function stepRaftPhysicsDetailed(
 
   if (mapDef) {
     const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
-    const outside = (raft: RaftState, sample: ReturnType<typeof sampleRiverCorridors>) =>
-      Math.hypot(raft.x - sample.centerX, raft.z - sample.centerZ) > sample.halfWidth - CLIFF_EDGE_SUPPORT_MARGIN;
+    const outside = (raft: RaftState) =>
+      !isOnOpenRiverDeck(raft.x, raft.z, mapDef.waypoints) &&
+      !(mapDef.shortcutWaypoints && isOnOpenRiverDeck(raft.x, raft.z, mapDef.shortcutWaypoints));
     const beginFall = (raft: RaftState): CollisionOutcome => ({
       raft: { ...raft, falling: true, fallStartY: raft.y, vy: Math.min(raft.vy, -1) },
       hitDamage: false, hitObstacleId: null, impactPoint: null
     });
     if (mapDef.edgeBehavior === 'fall') {
-      if (outside(next, updatedSample)) return beginFall(next);
+      if (outside(next)) return beginFall(next);
     } else next = applyRiverBankContainment(next, updatedSample);
     const obstacleOutcome = resolveObstacleCollisionsDetailed(
       next,
@@ -397,7 +398,7 @@ export function stepRaftPhysicsDetailed(
     );
     if (mapDef.edgeBehavior === 'fall') {
       // One edge fall is one life lost, even when a bumper knocked the raft off.
-      return outside(obstacleOutcome.raft, postSample) ? beginFall(obstacleOutcome.raft) : obstacleOutcome;
+      return outside(obstacleOutcome.raft) ? beginFall(obstacleOutcome.raft) : obstacleOutcome;
     }
     return {
       ...obstacleOutcome,

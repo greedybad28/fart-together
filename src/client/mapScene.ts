@@ -12,7 +12,7 @@ import {
   evaluateTimedGate,
   isDangerousObstacle
 } from '../shared/obstacles.js';
-import type { RiverWaypoint } from '../shared/river.js';
+import { clipOpenRiverDeck, getOpenRiverDeck, type RiverWaypoint } from '../shared/river.js';
 
 interface DynamicObstacleUpdater {
   update: (timeSec: number) => void;
@@ -85,15 +85,8 @@ function buildCorridorMeshes(
   const cliffPos: number[] = [];
   const foamPos: number[] = [];
 
-  // Shared corner vertices make the new exposed ribbon visually continuous through turns.
-  function edgeAt(index: number, side: number) {
-    const here = waypoints[index];
-    const before = waypoints[Math.max(0, index - 1)];
-    const after = waypoints[Math.min(waypoints.length - 1, index + 1)];
-    const dx = after.x - before.x; const dz = after.z - before.z;
-    const len = Math.max(0.001, Math.hypot(dx, dz));
-    return { x: here.x + side * (-dz / len) * here.halfWidth, z: here.z + side * dx / len * here.halfWidth };
-  }
+  // The exact same deck corners define the server/client fall boundary.
+  const deck = openEdges ? getOpenRiverDeck(waypoints) : null;
 
   for (let i = 0; i < waypoints.length - 1; i++) {
     const a = waypoints[i];
@@ -105,10 +98,10 @@ function buildCorridorMeshes(
     const rx = -dz / len;
     const rz = dx / len;
 
-    const aL = openEdges ? edgeAt(i, -1) : { x: a.x - rx * a.halfWidth, z: a.z - rz * a.halfWidth };
-    const aR = openEdges ? edgeAt(i, 1) : { x: a.x + rx * a.halfWidth, z: a.z + rz * a.halfWidth };
-    const bL = openEdges ? edgeAt(i + 1, -1) : { x: b.x - rx * b.halfWidth, z: b.z - rz * b.halfWidth };
-    const bR = openEdges ? edgeAt(i + 1, 1) : { x: b.x + rx * b.halfWidth, z: b.z + rz * b.halfWidth };
+    const aL = deck ? deck.left[i] : { x: a.x - rx * a.halfWidth, z: a.z - rz * a.halfWidth };
+    const aR = deck ? deck.right[i] : { x: a.x + rx * a.halfWidth, z: a.z + rz * a.halfWidth };
+    const bL = deck ? deck.left[i + 1] : { x: b.x - rx * b.halfWidth, z: b.z - rz * b.halfWidth };
+    const bR = deck ? deck.right[i + 1] : { x: b.x + rx * b.halfWidth, z: b.z + rz * b.halfWidth };
 
     // Water surface quad (facing +Y)
     waterPos.push(
@@ -121,11 +114,12 @@ function buildCorridorMeshes(
     );
 
     // Shoreline white foam strips along both edges
-    const foamW = 1.1;
-    const aLf = { x: aL.x + rx * foamW, z: aL.z + rz * foamW };
-    const bLf = { x: bL.x + rx * foamW, z: bL.z + rz * foamW };
-    const aRf = { x: aR.x - rx * foamW, z: aR.z - rz * foamW };
-    const bRf = { x: bR.x - rx * foamW, z: bR.z - rz * foamW };
+    const foamW = openEdges ? 0.23 : 1.1;
+    const inset = (edge: {x: number; z: number}, opposite: {x: number; z: number}) => {
+      const t = foamW / Math.max(0.1, Math.hypot(opposite.x - edge.x, opposite.z - edge.z));
+      return { x: edge.x + (opposite.x - edge.x) * t, z: edge.z + (opposite.z - edge.z) * t };
+    };
+    const aLf = inset(aL, aR), bLf = inset(bL, bR), aRf = inset(aR, aL), bRf = inset(bR, bL);
 
     foamPos.push(
       aL.x, a.y - 0.08, aL.z, aLf.x, a.y - 0.08, aLf.z, bLf.x, b.y - 0.08, bLf.z,
@@ -287,7 +281,7 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
 
   for (const side of [-1, 1]) {
     const startPost = new THREE.Mesh(postGeo, startMat);
-    startPost.position.set(map.waypoints[0].x + side * (map.edgeBehavior === 'fall' ? 9.5 : 16), (map.edgeBehavior === 'fall' ? map.waypoints[0].y + 2.5 : 2.5), map.startZ + 4);
+    startPost.position.set(map.waypoints[0].x + side * (map.edgeBehavior === 'fall' ? map.waypoints[0].halfWidth - 0.5 : 16), (map.edgeBehavior === 'fall' ? map.waypoints[0].y + 2.5 : 2.5), map.startZ + 4);
     group.add(startPost);
 
     const finishPost = new THREE.Mesh(postGeo, finishMat);
@@ -310,8 +304,10 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
     transparent: true,
     opacity: 0.78
   });
-  const finishRing = new THREE.Mesh(finishRingGeo, finishRingMat);
-  finishRing.position.set(map.finishX, map.finishY - 0.02, map.finishZ);
+  const finishRing = map.edgeBehavior === 'fall'
+    ? clippedDeckMesh(map.waypoints, ringPolygons(map.finishX, map.finishZ, map.finishRadius - 0.6, map.finishRadius), finishRingMat, trackGeo)
+    : new THREE.Mesh(finishRingGeo, finishRingMat);
+  if (map.edgeBehavior !== 'fall') finishRing.position.set(map.finishX, map.finishY - 0.02, map.finishZ);
   group.add(finishRing);
 
   const cpBuoyGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.56, 2.0, 8));
@@ -326,8 +322,10 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
       transparent: true,
       opacity: 0.85
     });
-    const ring = new THREE.Mesh(cpRingGeo, ringMat);
-    ring.position.set(cp.x, cp.y + 0.02, cp.z);
+    const ring = map.edgeBehavior === 'fall'
+      ? clippedDeckMesh(map.waypoints, ringPolygons(cp.x, cp.z, Math.max(1.2, cp.radius - 0.52), cp.radius), ringMat, trackGeo)
+      : new THREE.Mesh(cpRingGeo, ringMat);
+    if (map.edgeBehavior !== 'fall') ring.position.set(cp.x, cp.y + 0.02, cp.z);
     group.add(ring);
     checkpointRings.push(ring);
 
@@ -396,7 +394,7 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
 
   // 4. Interactive & moving obstacles
   for (const obs of map.obstacles) {
-    buildObstacleVisual(group, obs, updaters, trackGeo);
+    buildObstacleVisual(group, obs, updaters, trackGeo, map.edgeBehavior === 'fall' ? map : undefined);
   }
 
   const update = (timeSec: number, checkpointIndex: number): void => {
@@ -414,7 +412,7 @@ export function createMapScene(map: GameMapDef): MapSceneHandle {
       } else if (i === checkpointIndex) {
         mat.color.set('#facc15');
         mat.opacity = 0.82 + Math.sin(timeSec * 6) * 0.16;
-        ring.scale.setScalar(pulse);
+        ring.scale.setScalar(map.edgeBehavior === 'fall' ? 1 : pulse);
       } else {
         mat.color.set('#38bdf8');
         mat.opacity = 0.45;
@@ -504,11 +502,39 @@ function buildInstancedScenery(
   group.add(trunks, crowns, boulders);
 }
 
+function ringPolygons(x: number, z: number, inner: number, outer: number, segments = 32): {x: number; z: number}[][] {
+  const polygons: {x: number; z: number}[][] = [];
+  const at = (angle: number, radius: number) => ({ x: x + Math.cos(angle) * radius, z: z + Math.sin(angle) * radius });
+  for (let i = 0; i < segments; i++) {
+    const a = i * Math.PI * 2 / segments, b = (i + 1) * Math.PI * 2 / segments;
+    polygons.push([at(a, inner), at(a, outer), at(b, outer), at(b, inner)]);
+  }
+  return polygons;
+}
+
+function clippedDeckMesh(
+  waypoints: readonly RiverWaypoint[],
+  polygons: readonly (readonly { x: number; z: number }[])[],
+  material: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  yOffset = -0.065
+): THREE.Mesh {
+  const vertices: number[] = [];
+  for (const polygon of polygons) for (const triangle of clipOpenRiverDeck(waypoints, polygon)) {
+    for (const p of triangle) vertices.push(p.x, p.y + yOffset, p.z);
+  }
+  const geometry = trackGeo(new THREE.BufferGeometry());
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, material);
+}
+
 function buildObstacleVisual(
   group: THREE.Group,
   obs: ObstacleDef,
   updaters: DynamicObstacleUpdater[],
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  openMap?: GameMapDef
 ): void {
   const baseY = obs.type === 'swinging_pendulum' ? (obs.pivotY ?? 0) : (obs.y ?? 0);
 
@@ -886,8 +912,6 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'current_zone') {
-    const zoneGeo = trackGeo(new THREE.PlaneGeometry(obs.width, obs.depth));
-    zoneGeo.rotateX(-Math.PI / 2);
     const mat =
       obs.kind === 'boost'
         ? MATS.boost
@@ -896,6 +920,14 @@ function buildObstacleVisual(
         : obs.kind === 'wave'
         ? MATS.wave
         : MATS.current;
+    if (openMap) {
+      const x1 = obs.x - obs.width / 2, x2 = obs.x + obs.width / 2;
+      const z1 = obs.z - obs.depth / 2, z2 = obs.z + obs.depth / 2;
+      group.add(clippedDeckMesh(openMap.waypoints, [[{x:x1,z:z1},{x:x2,z:z1},{x:x2,z:z2},{x:x1,z:z2}]], mat, trackGeo));
+      return;
+    }
+    const zoneGeo = trackGeo(new THREE.PlaneGeometry(obs.width, obs.depth));
+    zoneGeo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(zoneGeo, mat);
     mesh.position.set(obs.x, baseY - 0.04, obs.z);
     group.add(mesh);
@@ -903,6 +935,11 @@ function buildObstacleVisual(
   }
 
   if (obs.type === 'whirlpool') {
+    if (openMap) {
+      group.add(clippedDeckMesh(openMap.waypoints, ringPolygons(obs.x, obs.z, obs.radius * 0.45, obs.radius * 0.95), MATS.whirlpoolOuter, trackGeo));
+      group.add(clippedDeckMesh(openMap.waypoints, ringPolygons(obs.x, obs.z, 0.8, obs.radius * 0.42), MATS.whirlpoolInner, trackGeo, -0.045));
+      return;
+    }
     const whirlGroup = new THREE.Group();
     whirlGroup.position.set(obs.x, baseY - 0.03, obs.z);
 
