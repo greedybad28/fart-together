@@ -1,52 +1,23 @@
-/** Tiny procedural sound bank: no downloads, files or WebSocket audio payloads. */
+/** Locally bundled, CC0 recorded fart clips. See docs/fart-audio-credits.md. */
 export const FART_PROFILES = [
-  { name: 'squeaky', duration: 0.28, pitch: 185, fall: 0.52, rasp: 0.21, flutter: 29 },
-  { name: 'bass blast', duration: 0.68, pitch: 58, fall: 0.31, rasp: 0.37, flutter: 18 },
-  { name: 'raspberry', duration: 0.49, pitch: 99, fall: 0.20, rasp: 0.54, flutter: 38 },
-  { name: 'sputter', duration: 0.78, pitch: 76, fall: 0.40, rasp: 0.48, flutter: 13 },
-  { name: 'pop', duration: 0.20, pitch: 148, fall: 0.66, rasp: 0.32, flutter: 46 },
-  { name: 'trumpet', duration: 0.95, pitch: 115, fall: 0.18, rasp: 0.29, flutter: 24 }
+  { name: 'poot', duration: 0.864, file: 'poot.mp3' },
+  { name: 'rattle', duration: 1.128, file: 'rattle.mp3' },
+  { name: 'rasp', duration: 0.96, file: 'rasp.mp3' },
+  { name: 'burst', duration: 1.248, file: 'burst.mp3' },
+  { name: 'squeak', duration: 0.288, file: 'squeak.mp3' },
+  { name: 'pop', duration: 0.36, file: 'pop.mp3' },
+  { name: 'blat', duration: 0.504, file: 'blat.mp3' },
+  { name: 'brap', duration: 0.84, file: 'brap.mp3' },
+  { name: 'rumble', duration: 2.424, file: 'rumble.mp3' },
+  { name: 'flabby', duration: 1.944, file: 'flabby.mp3' },
+  { name: 'toot', duration: 0.912, file: 'toot.mp3' },
+  { name: 'puff', duration: 0.792, file: 'puff.mp3' },
+  { name: 'sputter', duration: 0.696, file: 'sputter.mp3' }
 ] as const;
 
-export const FART_SAMPLE_RATE = 24000;
-
-function seededRandom(seed: number): () => number {
-  let state = (seed | 0) || 0x13579bdf;
-  return () => {
-    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
-    return (state >>> 0) / 4294967296;
-  };
-}
-
-/** Fundamental, harmonics, noisy reed and irregular air-pressure flutter. */
-export function synthesizeFart(profileIndex: number, seed: number): Float32Array {
-  const profile = FART_PROFILES[profileIndex] ?? FART_PROFILES[0];
-  const random = seededRandom(seed);
-  const duration = profile.duration * (0.83 + 0.34 * random());
-  const pitch = profile.pitch * (0.82 + 0.38 * random());
-  const samples = new Float32Array(Math.ceil(duration * FART_SAMPLE_RATE));
-  let phase = 0;
-  let rumble = 0;
-  let flutterPhase = random() * Math.PI * 2;
-  let pressure = 0;
-  for (let n = 0; n < samples.length; n++) {
-    const t = n / FART_SAMPLE_RATE;
-    const progress = n / Math.max(1, samples.length - 1);
-    const noise = random() * 2 - 1;
-    rumble += (noise - rumble) * 0.18;
-    pressure += (noise - pressure) * 0.013;
-    const f = Math.max(26, pitch * (1 - profile.fall * progress) * (1 + pressure * 0.8 + 0.035 * Math.sin(t * 31)));
-    phase += Math.PI * 2 * f / FART_SAMPLE_RATE;
-    flutterPhase += Math.PI * 2 * profile.flutter * (1 + pressure * 0.65) / FART_SAMPLE_RATE;
-    const pulsation = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(flutterPhase), profileIndex === 3 ? 3 : 1.5);
-    const buzz = Math.tanh(2.15 * (Math.sin(phase) + 0.48 * Math.sin(phase * 2.02) + 0.21 * Math.sin(phase * 3.03)));
-    const attack = Math.min(1, t / 0.025);
-    const tail = Math.pow(Math.max(0, 1 - progress), 0.62);
-    const endFade = Math.min(1, (samples.length - 1 - n) / (FART_SAMPLE_RATE * 0.035));
-    samples[n] = Math.max(-0.85, Math.min(0.85,
-      (buzz * (1 - profile.rasp) + rumble * profile.rasp * 2.2) * pulsation * attack * tail * endFade));
-  }
-  return samples;
+export const FART_AUDIO_PATH = '/audio/farts-v2/';
+export function fartPlaybackRate(seed: number): number {
+  return 0.94 + (seed >>> 0) / 0xffffffff * 0.12;
 }
 
 export interface FartAudioPlayer { id: number; isFarting: boolean; connected: boolean; spectating: boolean; isLocal: boolean; }
@@ -74,7 +45,7 @@ export class FartAudioScheduler {
         events.push({ playerId: player.id, profile, seed: Math.floor(this.random() * 0xffffffff), isLocal: player.isLocal });
         state.profile = profile;
         state.lastAt = nowMs;
-        state.nextAt = nowMs + Math.max(400, FART_PROFILES[profile].duration * 1050) + 180 + this.random() * 280;
+        state.nextAt = nowMs + Math.max(400, FART_PROFILES[profile].duration * 1000 / 0.94) + 180 + this.random() * 280;
       }
       state.active = player.isFarting;
       this.states.set(player.id, state);

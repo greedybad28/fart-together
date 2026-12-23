@@ -754,21 +754,26 @@ test('LAN / Online mode accepts only compatible server addresses and preserves b
   assert.equal(url.search, '');
 });
 
-test('random fart synthesis creates diverse finite samples with bounded peaks and smooth edges', async () => {
-  const { FART_PROFILES, FART_SAMPLE_RATE, synthesizeFart } = await import('../src/shared/fartSound.js');
+test('recorded fart bank ships distinct local MP3 clips with safe playback rates', async () => {
+  const { FART_PROFILES, FART_AUDIO_PATH, fartPlaybackRate } = await import('../src/shared/fartSound.js');
+  const { readFileSync } = await import('node:fs');
+  const { createHash } = await import('node:crypto');
   const signatures = new Set<string>();
-  for (let profile = 0; profile < FART_PROFILES.length; profile++) {
-    const pcm = synthesizeFart(profile, 1234);
-    assert.ok(pcm.length > FART_SAMPLE_RATE * .1 && pcm.length < FART_SAMPLE_RATE * 1.2);
-    assert.ok(Math.abs(pcm[0]) < 1e-6);
-    assert.ok(Math.abs(pcm[pcm.length - 1]) < 1e-6);
-    assert.ok(pcm.every((sample) => Number.isFinite(sample) && Math.abs(sample) <= .851));
-    assert.ok(pcm.some((sample) => Math.abs(sample) > .15));
-    assert.deepEqual(pcm, synthesizeFart(profile, 1234));
-    assert.notDeepEqual(pcm, synthesizeFart(profile, 2345));
-    signatures.add(`${pcm.length}:${pcm[Math.floor(pcm.length / 2)]}`);
+  let totalBytes = 0;
+  assert.ok(FART_PROFILES.length >= 10);
+  for (const profile of FART_PROFILES) {
+    const bytes = readFileSync('dist/client' + FART_AUDIO_PATH + profile.file);
+    assert.ok(bytes.length > 1000);
+    assert.ok(bytes.subarray(0, 3).toString() === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0));
+    assert.ok(profile.duration >= .2 && profile.duration <= 2.5);
+    totalBytes += bytes.length;
+    signatures.add(createHash('sha256').update(bytes).digest('hex'));
   }
   assert.equal(signatures.size, FART_PROFILES.length);
+  assert.ok(totalBytes < 200_000);
+  for (const seed of [0, 1, 2048, 0x80000000, 0xffffffff]) {
+    assert.ok(fartPlaybackRate(seed) >= .94 && fartPlaybackRate(seed) <= 1.06);
+  }
 });
 
 test('fart sound scheduler plays local and remote onset, varies held bursts and stops on release or disconnect', async () => {
