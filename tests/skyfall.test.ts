@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RAFT } from '../src/shared/constants.js';
-import { getMapById } from '../src/shared/maps.js';
+import { CLIFF_EDGE_SUPPORT_MARGIN, FIXED_DT, RAFT } from '../src/shared/constants.js';
+import { GAME_MAPS, getMapById } from '../src/shared/maps.js';
 import { validateMap } from '../src/shared/mapValidator.js';
 import { isCollidableObstacle, resolveObstacleCollisionsDetailed } from '../src/shared/obstacles.js';
 import { sampleRiverCorridors } from '../src/shared/river.js';
-import { createInitialRaftState } from '../src/shared/simulation.js';
+import { createInitialRaftState, stepRaftPhysicsDetailed } from '../src/shared/simulation.js';
 
 const map = getMapById('skyfall_ridge');
 const start = createInitialRaftState(map);
@@ -107,4 +107,55 @@ test('Skyfall has a continuous timed collision-free route from start to finish',
     frontier = new Set([...next].filter(state => Math.floor(state/offsets.length) >= furthest-16));
   }
   assert.fail(`No timed route; progress ${furthest*2} / ${rows*2} m`);
+});
+
+test('precision courses have real narrow routes and timed gates cannot be bypassed at the banks', () => {
+  for (const course of GAME_MAPS) {
+    const widths = course.waypoints.map(wp => wp.halfWidth * 2);
+    assert.ok(Math.min(...widths) <= 10.3);
+    assert.ok(widths.reduce((a, b) => a + b, 0) / widths.length <= 12.1);
+    assert.ok(widths.every(width => width >= RAFT.effectiveDiameter * 1.3));
+    const gates = course.obstacles.filter(o => o.type === 'timed_gate');
+    assert.ok(gates.length >= 4);
+    assert.ok(gates.some(g => g.z > -35));
+    let staticCenterBlocks = 0;
+    const origin = createInitialRaftState(course);
+    for (const rock of course.obstacles.filter(o => o.type === 'static_circle')) {
+      const r = sampleRiverCorridors(rock.x, rock.z, course.waypoints);
+      const onCenter = { ...origin, x: r.centerX, y: r.waterY, z: r.centerZ };
+      if (resolveObstacleCollisionsDetailed(onCenter, [rock], r.waterY, undefined, attached).hitDamage) {
+        staticCenterBlocks++;
+      }
+    }
+    assert.ok(staticCenterBlocks >= 4, course.id + ' has too few rocks requiring steering');
+    for (const gate of gates) {
+      let open = 0, closed = 0, paths = 0;
+      // Scan every quarter metre across the safe physical corridor using
+      // actual obstacle shapes, including the positions by the open cliff lip.
+      for (let x = gate.x - 15; x <= gate.x + 15; x += 0.25) {
+        const r = sampleRiverCorridors(x, gate.z, course.waypoints);
+        const margin = course.edgeBehavior === 'fall' ? CLIFF_EDGE_SUPPORT_MARGIN : RAFT.radius;
+        if (Math.hypot(x - r.centerX, gate.z - r.centerZ) > r.halfWidth - margin) continue;
+        paths++;
+        const testPhase = (angle: number) => {
+          const time = ((angle - (gate.phase ?? 0) + Math.PI * 2) % (Math.PI * 2)) * gate.period / (Math.PI * 2);
+          return resolveObstacleCollisionsDetailed({ ...origin, x, y: r.waterY, z: gate.z, time }, [gate], r.waterY, undefined, attached).hitDamage;
+        };
+        if (!testPhase(Math.PI / 2)) open++;
+        if (!testPhase(Math.PI * 1.5)) closed++;
+      }
+      assert.ok(paths > 10, gate.id);
+      assert.ok(open >= 5 && open < paths, gate.id + ' must open a tight, usable lane');
+      assert.equal(closed, 0, gate.id + ' has a bypass at a closed phase');
+    }
+  }
+});
+
+test('Skyfall tips at the exposed lip, not only after the ring has floated past it', () => {
+  const z = -10;
+  const r = sampleRiverCorridors(0, z, map.waypoints);
+  const safe = { ...start, x: r.halfWidth - CLIFF_EDGE_SUPPORT_MARGIN - 0.3, z, y: r.waterY };
+  const lip = { ...safe, x: r.halfWidth - CLIFF_EDGE_SUPPORT_MARGIN + 0.3 };
+  assert.equal(stepRaftPhysicsDetailed(safe, [], FIXED_DT, map).raft.falling, undefined);
+  assert.equal(stepRaftPhysicsDetailed(lip, [], FIXED_DT, map).raft.falling, true);
 });

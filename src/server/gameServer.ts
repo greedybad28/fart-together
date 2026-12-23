@@ -18,6 +18,7 @@ import {
 import { DEFAULT_MAP_ID, GameMapDef, MapId, getMapById } from '../shared/maps.js';
 import type { CollisionOutcome } from '../shared/obstacles.js';
 import {
+  CHAT_HISTORY_LIMIT,
   EMPTY_INPUT,
   InputState,
   LobbySettings,
@@ -28,6 +29,7 @@ import {
   PlayerSimState,
   RaceResult,
   RaftState,
+  RoomChatMessage,
   SequencedInput,
   ServerMessage,
   parseClientMessage,
@@ -67,6 +69,7 @@ interface PlayerSlot {
   lastProcessedInputSeq: number;
   collisionCount: number;
   totalFartMs: number;
+  chatTimes: number[];
 }
 
 interface LobbyRoom {
@@ -93,6 +96,8 @@ interface LobbyRoom {
   nextJoinSeq: number;
   nextConnectSeq: number;
   emptySinceMs: number | null;
+  chatHistory: RoomChatMessage[];
+  nextChatId: number;
 }
 
 interface SocketMeta {
@@ -579,13 +584,19 @@ export class GameServer {
         return;
       }
 
-      if (!meta.roomCode || meta.playerId === null) return;
+      if (!meta.roomCode || meta.playerId === null) {
+        if (msg.type === 'send_chat') this.send(ws, { type: 'error', code: 'BAD_MESSAGE', message: 'Join a room before chatting.' });
+        return;
+      }
       const room = this.rooms.get(meta.roomCode);
       if (!room) return;
       const player = room.players.get(meta.playerId);
-      if (!player) return;
+      if (!player || player.ws !== ws || !player.connected) return;
 
       switch (msg.type) {
+        case 'send_chat':
+          this.handleRoomChat(room, player, ws, msg.text);
+          break;
         case 'leave_lobby':
           this.removePlayerFromRoom(ws, meta, room, player, 'left');
           break;
@@ -739,7 +750,9 @@ export class GameServer {
       nextPlayerId: 1,
       nextJoinSeq: 1,
       nextConnectSeq: 1,
-      emptySinceMs: null
+      emptySinceMs: null,
+      chatHistory: [],
+      nextChatId: 1
     };
 
     this.rooms.set(code, room);
@@ -765,6 +778,15 @@ export class GameServer {
     }
 
     const sessionId = sanitizeSessionId(rawSessionId);
+    // A socket can belong to exactly one room. Never leave a stale member behind
+    // that would receive private room chat after switching rooms.
+    if (meta.roomCode && meta.playerId !== null) {
+      const activeSlot = this.rooms.get(meta.roomCode)?.players.get(meta.playerId);
+      if (meta.roomCode !== code || activeSlot?.sessionId !== sessionId) {
+        this.send(ws, { type: 'error', code: 'ALREADY_JOINED', message: 'Leave your current room before joining another.' });
+        return;
+      }
+    }
 
     // Check if player is reconnecting with persistent session token
     if (sessionId) {
@@ -871,7 +893,8 @@ export class GameServer {
       lastInputReceivedAt: Date.now(),
       lastProcessedInputSeq: 0,
       collisionCount: 0,
-      totalFartMs: 0
+      totalFartMs: 0,
+      chatTimes: []
     };
 
     meta.roomCode = room.code;
@@ -1198,7 +1221,8 @@ export class GameServer {
       distanceTravelled: Math.round(room.distanceTravelled),
       sectorCount: room.sectorCount,
       player: this.serializePlayer(room, slot),
-      raft: room.raft
+      raft: room.raft,
+      chatHistory: room.chatHistory
     });
   }
 
@@ -1241,6 +1265,29 @@ export class GameServer {
       if (player.ws && player.ws.readyState === WebSocket.OPEN) {
         player.ws.send(payload);
       }
+    }
+  }
+
+  private handleRoomChat(room: LobbyRoom, sender: PlayerSlot, ws: WebSocket, text: string): void {
+    const now = Date.now();
+    sender.chatTimes = sender.chatTimes.filter(at => now - at < 8000);
+    const last = sender.chatTimes[sender.chatTimes.length - 1] ?? -Infinity;
+    if (sender.chatTimes.length >= 5 || now - last < 350) {
+      this.send(ws, { type: 'error', code: 'CHAT_RATE_LIMIT', message: 'Slow down a little before sending another message.' });
+      return;
+    }
+    sender.chatTimes.push(now);
+    const message: RoomChatMessage = {
+      id: room.nextChatId++, senderId: sender.id, senderName: sender.name,
+      senderColor: sender.color, text, sentAt: now
+    };
+    room.chatHistory.push(message);
+    if (room.chatHistory.length > CHAT_HISTORY_LIMIT) room.chatHistory.shift();
+    const payload = JSON.stringify({ type: 'room_chat', roomCode: room.code, message } satisfies ServerMessage);
+    for (const recipient of room.players.values()) {
+      if (!recipient.connected || !recipient.ws || recipient.ws.readyState !== WebSocket.OPEN) continue;
+      const membership = this.sockets.get(recipient.ws);
+      if (membership?.roomCode === room.code && membership.playerId === recipient.id) recipient.ws.send(payload);
     }
   }
 

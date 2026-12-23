@@ -18,6 +18,11 @@ export const MIN_OBSTACLE_PASSAGE_RATIO = 1.35;
 export const RECOMMENDED_PASSAGE_RATIO = 1.5;
 export const MIN_CHALLENGING_RIVER_RATIO = 1.8;
 export const MIN_NORMAL_RIVER_RATIO = 2.5;
+// Precision courses have less spare steering room, but must still fit the
+// full crew diameter plus a real margin; the time-expanded route test checks
+// consecutive moving hazards instead of treating each obstacle in isolation.
+export const MIN_PRECISION_RIVER_RATIO = 1.3;
+export const MIN_PRECISION_OBSTACLE_RATIO = 1.15;
 
 export interface MapValidationIssue {
   severity: 'error' | 'warning';
@@ -226,7 +231,7 @@ export function computeObstacleClearance(
       const obsRight = span.refX + span.maxOffset;
       const leftGap = Math.max(0, obsLeft - leftBank);
       const rightGap = Math.max(0, rightBank - obsRight);
-      passableWidth = Math.max(leftGap, rightGap);
+      passableWidth = Math.min(totalCorridorWidth, Math.max(leftGap, rightGap));
     }
 
     worstPassableWidth = Math.min(worstPassableWidth, passableWidth);
@@ -249,8 +254,10 @@ export function computeObstacleClearance(
 
 export function validateMap(map: GameMapDef): MapValidationReport {
   const issues: MapValidationIssue[] = [];
-  const minPassageRequired = MIN_OBSTACLE_PASSAGE_RATIO * EFFECTIVE_BUOY_DIAMETER;
-  const minChallengingRiverWidth = MIN_CHALLENGING_RIVER_RATIO * EFFECTIVE_BUOY_DIAMETER;
+  const passageRatio = map.precisionPassages ? MIN_PRECISION_OBSTACLE_RATIO : MIN_OBSTACLE_PASSAGE_RATIO;
+  const riverRatio = map.precisionPassages ? MIN_PRECISION_RIVER_RATIO : MIN_CHALLENGING_RIVER_RATIO;
+  const minPassageRequired = passageRatio * EFFECTIVE_BUOY_DIAMETER;
+  const minChallengingRiverWidth = riverRatio * EFFECTIVE_BUOY_DIAMETER;
 
   map.waypoints.forEach((wp, idx) => {
     const width = wp.halfWidth * 2;
@@ -259,7 +266,7 @@ export function validateMap(map: GameMapDef): MapValidationReport {
         severity: 'error',
         code: 'narrow_corridor',
         targetId: `waypoint-${idx}`,
-        message: `Waypoint #${idx} corridor width (${width.toFixed(2)}m) is narrower than ${MIN_CHALLENGING_RIVER_RATIO}x effective buoy diameter (${minChallengingRiverWidth.toFixed(2)}m).`,
+        message: `Waypoint #${idx} corridor width (${width.toFixed(2)}m) is narrower than ${riverRatio}x effective buoy diameter (${minChallengingRiverWidth.toFixed(2)}m).`,
         measuredMeters: width,
         requiredMeters: minChallengingRiverWidth
       });

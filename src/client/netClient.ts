@@ -15,6 +15,7 @@ export interface NetClientCallbacks {
   onLobbiesList: (lobbies: LobbySummary[]) => void;
   onWelcome: (msg: Extract<ServerMessage, { type: 'welcome' }>) => void;
   onSnapshot: (msg: Extract<ServerMessage, { type: 'snapshot' }>) => void;
+  onRoomChat: (msg: Extract<ServerMessage, { type: 'room_chat' }>) => void;
   onNotification: (msg: Extract<ServerMessage, { type: 'notification' }>) => void;
   onLeftLobby: (msg: Extract<ServerMessage, { type: 'left_lobby' }>) => void;
   onPingUpdate: (pingMs: number) => void;
@@ -53,7 +54,7 @@ export class NetClient {
     });
 
     ws.addEventListener('message', (event) => {
-      if (typeof event.data !== 'string') return;
+      if (this.ws !== ws || typeof event.data !== 'string') return;
       const msg = parseServerMessage(event.data);
       if (!msg) return;
 
@@ -66,6 +67,9 @@ export class NetClient {
           break;
         case 'snapshot':
           this.callbacks.onSnapshot(msg);
+          break;
+        case 'room_chat':
+          this.callbacks.onRoomChat(msg);
           break;
         case 'notification':
           this.callbacks.onNotification(msg);
@@ -126,6 +130,12 @@ export class NetClient {
 
   leaveLobby(): void {
     this.send({ type: 'leave_lobby' });
+  }
+
+  sendChat(text: string): boolean {
+    if (!this.isOpen()) return false;
+    this.send({ type: 'send_chat', text });
+    return true;
   }
 
   sendCustomize(customization: Partial<PlayerCustomization>): void {

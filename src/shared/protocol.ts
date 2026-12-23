@@ -88,6 +88,18 @@ export interface PlayerNetState {
   totalFartMs: number;
 }
 
+export const CHAT_MAX_CHARS = 180;
+export const CHAT_HISTORY_LIMIT = 50;
+
+export interface RoomChatMessage {
+  id: number;
+  senderId: number;
+  senderName: string;
+  senderColor: string;
+  text: string;
+  sentAt: number;
+}
+
 export interface LobbySummary {
   code: string;
   name: string;
@@ -117,6 +129,10 @@ export type ClientMessage =
     }
   | {
       type: 'leave_lobby';
+    }
+  | {
+      type: 'send_chat';
+      text: string;
     }
   | {
       type: 'customize';
@@ -182,7 +198,8 @@ export type ErrorCode =
   | 'NOT_READY'
   | 'NEED_MORE_PLAYERS'
   | 'KICKED'
-  | 'INVALID_TARGET';
+  | 'INVALID_TARGET'
+  | 'CHAT_RATE_LIMIT';
 
 export type ServerMessage =
   | {
@@ -212,6 +229,7 @@ export type ServerMessage =
       sectorCount: number;
       player: PlayerNetState;
       raft: RaftState;
+      chatHistory: RoomChatMessage[];
     }
   | {
       type: 'snapshot';
@@ -238,6 +256,11 @@ export type ServerMessage =
       sectorCount: number;
       raft: RaftState;
       players: PlayerNetState[];
+    }
+  | {
+      type: 'room_chat';
+      roomCode: string;
+      message: RoomChatMessage;
     }
   | {
       type: 'notification';
@@ -288,6 +311,14 @@ const VALID_ACCESSORIES: ReadonlySet<string> = new Set([
 const VALID_SKINS: ReadonlySet<string> = new Set(BUOY_SKINS.map((s) => s.id));
 
 const VALID_COLORS: ReadonlySet<string> = new Set(PLAYER_COLOR_PALETTE);
+
+export function sanitizeChatText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  // Keep Unicode, including emoji and Malayalam; strip control and bidi override
+  // characters and collapse line breaks so a message can't impersonate a header.
+  const clean = raw.replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g, ' ').trim();
+  return Array.from(clean).slice(0, CHAT_MAX_CHARS).join('');
+}
 
 export function sanitizeNickname(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -375,6 +406,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       accessory: 'none'
     });
     return { type: 'join_lobby', roomCode, sessionId, customization };
+  }
+
+  if (msg.type === 'send_chat') {
+    const text = sanitizeChatText(msg.text);
+    return text ? { type: 'send_chat', text } : null;
   }
 
   if (msg.type === 'leave_lobby') {
@@ -480,10 +516,32 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   return null;
 }
 
+function parseChatEntry(raw: unknown): RoomChatMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const text = sanitizeChatText(m.text);
+  const name = sanitizeNickname(m.senderName);
+  if (!Number.isSafeInteger(m.id) || !Number.isSafeInteger(m.senderId) ||
+      typeof m.sentAt !== 'number' || !Number.isFinite(m.sentAt) ||
+      typeof m.senderColor !== 'string' || !VALID_COLORS.has(m.senderColor) || !text || !name) return null;
+  return { id: m.id as number, senderId: m.senderId as number, senderName: name,
+    senderColor: m.senderColor, text, sentAt: m.sentAt };
+}
+
 export function parseServerMessage(raw: string): ServerMessage | null {
   try {
     const data = JSON.parse(raw) as ServerMessage;
     if (!data || typeof data.type !== 'string') return null;
+    if (data.type === 'room_chat') {
+      const message = parseChatEntry(data.message);
+      if (!message || typeof data.roomCode !== 'string') return null;
+      return { type: 'room_chat', roomCode: data.roomCode, message };
+    }
+    if (data.type === 'welcome') {
+      data.chatHistory = Array.isArray(data.chatHistory)
+        ? data.chatHistory.slice(-CHAT_HISTORY_LIMIT).map(parseChatEntry).filter((m): m is RoomChatMessage => m !== null)
+        : [];
+    }
     return data;
   } catch {
     return null;

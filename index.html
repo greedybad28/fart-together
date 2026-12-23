@@ -59,6 +59,7 @@
           <button id="lobby-btn" class="pill-btn" type="button" hidden>Lobby</button>
           <button id="fullscreen-race-btn" class="pill-btn" type="button" hidden>Full</button>
           <button id="debug-toggle-btn" class="pill-btn" type="button">Debug</button>
+          <button data-room-chat type="button" aria-controls="room-chat-overlay" aria-expanded="false" class="pill-btn">Chat <span class="chat-unread" hidden></span></button>
           <button id="settings-race-btn" class="pill-btn" type="button">Settings</button>
           <button id="open-qr-race-btn" class="pill-btn pill-btn-accent" type="button">Invite</button>
         </div>
@@ -218,6 +219,7 @@
           </div>
 
           <div class="lobby-top-actions">
+            <button data-room-chat type="button" aria-controls="room-chat-overlay" aria-expanded="false" class="cartoon-btn btn-slate">Chat <span class="chat-unread" hidden></span></button>
             <button id="lobby-invite-btn" type="button" class="cartoon-btn btn-sky">
               Invite Friends
             </button>
@@ -327,6 +329,7 @@
         </div>
 
         <div class="postgame-actions">
+          <button data-room-chat type="button" aria-controls="room-chat-overlay" aria-expanded="false" class="cartoon-btn btn-slate">Chat <span class="chat-unread" hidden></span></button>
           <button id="postgame-play-again-btn" type="button" class="cartoon-btn btn-green btn-lg" hidden>
             Play Again
           </button>
@@ -448,6 +451,29 @@
         </button>
         <div id="qr-url-list" class="url-list"></div>
       </div>
+    </div>
+
+    <!-- Shared room chat: independent of the current lobby/race screen -->
+    <div id="room-chat-overlay" class="screen-overlay modal-layer" role="dialog" aria-modal="true" aria-labelledby="room-chat-title" hidden>
+      <section class="cartoon-panel room-chat-panel">
+        <div class="box-header-row">
+          <div>
+            <h2 id="room-chat-title" class="section-heading">Crew Chat</h2>
+            <span id="room-chat-subtitle" class="muted-note">Only people in your room can read this.</span>
+          </div>
+          <button id="room-chat-close" type="button" class="mini-btn">Close ✕</button>
+        </div>
+        <p id="room-chat-live-note" class="chat-live-note" hidden>Race keeps running while chat is open.</p>
+        <div id="room-chat-log" class="room-chat-log" role="log" aria-live="polite" aria-relevant="additions">
+          <p class="chat-empty">No messages yet. Say hi to the crew!</p>
+        </div>
+        <p id="room-chat-status" class="chat-status" role="status" hidden></p>
+        <form id="room-chat-form" class="room-chat-form">
+          <input id="room-chat-input" type="text" maxlength="180" placeholder="Message your crew…" aria-label="Room chat message" autocomplete="off" enterkeyhint="send" />
+          <button id="room-chat-send" type="submit" class="cartoon-btn btn-green">Send</button>
+        </form>
+        <span class="chat-footer-note">Latest 50 messages · cleared when the room ends</span>
+      </section>
     </div>
 
     <!-- Rotate Prompt (Mobile Portrait) -->

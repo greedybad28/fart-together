@@ -665,3 +665,109 @@ test('host selects Skyfall Ridge; cliff falls cost one shared life and recover a
     await running.close();
   }
 });
+
+test('crew chat stays in its room, uses server identity, limits spam and survives reconnect/matches', async () => {
+  const running = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const sockets: WebSocket[] = [];
+  const connect = async (sessionId: string) => {
+    const client = await connectClient(running.port, sessionId);
+    sockets.push(client.ws);
+    return client;
+  };
+  const send = (client: TestClient, payload: object) => client.ws.send(JSON.stringify(payload));
+  const create = async (client: TestClient, name: string) => {
+    send(client, { type: 'create_lobby', sessionId: client.sessionId, customization: makeCust(name, 0) });
+    const welcome = await client.nextMessage(m => m.type === 'welcome');
+    assert.equal(welcome.type, 'welcome');
+    return welcome;
+  };
+  const join = async (client: TestClient, roomCode: string, name: string) => {
+    send(client, { type: 'join_lobby', roomCode, sessionId: client.sessionId, customization: makeCust(name, 1) });
+    const welcome = await client.nextMessage(m => m.type === 'welcome');
+    assert.equal(welcome.type, 'welcome');
+    return welcome;
+  };
+  try {
+    const host = await connect('chat_host'), mate = await connect('chat_mate');
+    const other = await connect('chat_other'), guest = await connect('chat_guest');
+    const hw = await create(host, 'Host'), ow = await create(other, 'Other');
+    const mw = await join(mate, hw.roomCode, 'Mate');
+    assert.deepEqual(hw.chatHistory, []);
+    assert.deepEqual(ow.chatHistory, []);
+    assert.deepEqual(mw.chatHistory, []);
+
+    // An unjoined socket cannot inject messages. Identity and room come from server state.
+    send(guest, { type: 'send_chat', text: 'outside attempt', roomCode: hw.roomCode });
+    const guestError = await guest.nextMessage(m => m.type === 'error');
+    assert.equal(guestError.type, 'error');
+    const text = '<img src=x onerror=alert(1)> മലയാളം 💨';
+    send(mate, { type: 'send_chat', text, roomCode: ow.roomCode, senderName: 'Forged', senderId: hw.playerId });
+    const delivered = await host.nextMessage(m => m.type === 'room_chat');
+    const echoed = await mate.nextMessage(m => m.type === 'room_chat');
+    assert.equal(delivered.type, 'room_chat');
+    assert.equal(echoed.type, 'room_chat');
+    assert.equal(delivered.roomCode, hw.roomCode);
+    assert.equal(delivered.message.senderId, mw.playerId);
+    assert.equal(delivered.message.senderName, 'Mate');
+    assert.equal(delivered.message.text, text);
+    assert.deepEqual(echoed, delivered);
+    await assert.rejects(other.nextMessage(m => m.type === 'room_chat', 130), /Timed out/);
+    await assert.rejects(guest.nextMessage(m => m.type === 'room_chat', 130), /Timed out/);
+
+    // Joining another room on the same socket requires an intentional leave.
+    send(mate, { type: 'join_lobby', roomCode: ow.roomCode, sessionId: mate.sessionId, customization: makeCust('Mate', 1) });
+    const switchError = await mate.nextMessage(m => m.type === 'error');
+    assert.equal(switchError.type, 'error');
+    assert.equal(switchError.code, 'ALREADY_JOINED');
+
+    send(host, { type: 'send_chat', text: 'first' });
+    await host.nextMessage(m => m.type === 'room_chat' && m.message.text === 'first');
+    send(host, { type: 'send_chat', text: 'spam' });
+    const rate = await host.nextMessage(m => m.type === 'error');
+    assert.equal(rate.type, 'error');
+    assert.equal(rate.code, 'CHAT_RATE_LIMIT');
+    send(host, { type: 'send_chat', text: '    ' });
+    const blank = await host.nextMessage(m => m.type === 'error');
+    assert.equal(blank.type, 'error');
+    assert.equal(blank.code, 'BAD_MESSAGE');
+
+    const gw = await join(guest, hw.roomCode, 'Guest');
+    assert.deepEqual(gw.chatHistory.map(m => m.text), [text, 'first']);
+    // Match chat is delivered independently of 60Hz snapshots.
+    for (const client of [host, mate, guest]) send(client, { type: 'set_ready', ready: true });
+    await host.nextMessage(m => m.type === 'snapshot' && m.players.length === 3 && m.players.every(p => p.ready));
+    send(host, { type: 'start_match' });
+    await host.nextMessage(m => m.type === 'snapshot' && m.phase === 'racing');
+    send(guest, { type: 'send_chat', text: 'Race time!' });
+    const racing = await mate.nextMessage(m => m.type === 'room_chat' && m.message.text === 'Race time!');
+    assert.equal(racing.type, 'room_chat');
+    assert.equal(racing.message.senderName, 'Guest');
+
+    // Reconnect restores the latest messages without relying on chat in snapshots.
+    mate.ws.close();
+    const rejoined = await connect('chat_mate');
+    const rw = await join(rejoined, hw.roomCode, 'Mate');
+    assert.equal(rw.playerId, mw.playerId);
+    assert.deepEqual(rw.chatHistory.map(m => m.text), [text, 'first', 'Race time!']);
+    send(guest, { type: 'leave_lobby' });
+    await guest.nextMessage(m => m.type === 'left_lobby');
+    send(rejoined, { type: 'send_chat', text: 'กลับมาแล้ว' });
+    await host.nextMessage(m => m.type === 'room_chat' && m.message.text === 'กลับมาแล้ว');
+    await assert.rejects(guest.nextMessage(m => m.type === 'room_chat' && m.message.text === 'กลับมาแล้ว', 150), /Timed out/);
+    await assert.rejects(other.nextMessage(m => m.type === 'room_chat', 150), /Timed out/);
+
+    // Exercise bounded history without spending real time waiting for the rate limit.
+    const room = running.gameServer.getRoom(hw.roomCode)!;
+    for (let i = 0; i < 55; i++) {
+      room.players.get(hw.playerId)!.chatTimes = [];
+      send(host, { type: 'send_chat', text: `Message ${i}` });
+      await host.nextMessage(m => m.type === 'room_chat' && m.message.text === `Message ${i}`);
+    }
+    assert.equal(room.chatHistory.length, 50);
+    assert.equal(room.chatHistory[0].text, 'Message 5');
+    assert.equal(room.chatHistory[49].text, 'Message 54');
+  } finally {
+    for (const ws of sockets) ws.terminate();
+    await running.close();
+  }
+});

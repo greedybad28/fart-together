@@ -31,6 +31,7 @@ import { LocalPredictor } from './prediction.js';
 import { BoatWorldRenderer } from './renderer.js';
 import { MultiTouchController } from './touchControls.js';
 import { FartAudio } from './fartAudio.js';
+import { RoomChat } from './roomChat.js';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
@@ -264,6 +265,7 @@ let openActionMenuForId: number | null = null;
 let rotateDismissed = false;
 let toastTimer: number | null = null;
 let reconnectTimer: number | null = null;
+const roomChat = new RoomChat(text => netClient.sendChat(text), clearAllInputs);
 
 function saveCustomization(): void {
   sessionStorage.setItem('ft_nickname', myCustomization.name);
@@ -310,7 +312,8 @@ function isBlockingOverlayVisible(): boolean {
     !settingsModal.hidden ||
     !qrOverlay.hidden ||
     !rotateOverlay.hidden ||
-    !disconnectOverlay.hidden
+    !disconnectOverlay.hidden ||
+    roomChat.isOpen()
   );
 }
 
@@ -365,6 +368,7 @@ function clearAllInputs(): void {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (isTypingInField() || roomChat.isOpen()) return;
   if (
     !isTypingInField() &&
     (event.code === 'Space' ||
@@ -1067,6 +1071,7 @@ function renderPostgameUI(): void {
 
 function updateActiveScreenVisibility(): void {
   if (!inRoom) {
+    roomChat.leave();
     menuScreen.hidden = false;
     lobbyScreen.hidden = true;
     postgameScreen.hidden = true;
@@ -1170,6 +1175,7 @@ const netClient = new NetClient({
     maxPlayers = msg.maxPlayers;
     serverTickRate = msg.tickRate;
     matchPhase = msg.phase;
+    roomChat.join(msg.roomCode, msg.playerId, msg.chatHistory, msg.phase);
     if (currentMapId !== msg.mapId) interpolator.clear();
     currentMapId = msg.mapId;
     currentSkin = msg.buoySkin;
@@ -1202,6 +1208,7 @@ const netClient = new NetClient({
     hostPlayerId = msg.hostPlayerId;
     serverTickRate = msg.actualTickRate;
     matchPhase = msg.phase;
+    roomChat.setPhase(msg.phase);
     raceResult = msg.raceResult;
     if (currentMapId !== msg.mapId) interpolator.clear();
     currentMapId = msg.mapId;
@@ -1236,6 +1243,7 @@ const netClient = new NetClient({
     interpolator.pushSnapshot(msg.serverTime, msg.raft, msg.players, localPlayerId);
     updateActiveScreenVisibility();
   },
+  onRoomChat: msg => roomChat.receive(msg.roomCode, msg.message),
   onNotification: (msg) => {
     showToast(msg.message);
   },
@@ -1264,6 +1272,7 @@ const netClient = new NetClient({
     }
   },
   onServerError: (code, message) => {
+    if (code === 'CHAT_RATE_LIMIT' || (code === 'BAD_MESSAGE' && roomChat.isOpen())) { roomChat.error(message); return; }
     if (!inRoom) {
       menuError.textContent = message;
       menuError.hidden = false;
@@ -1278,6 +1287,7 @@ const netClient = new NetClient({
     }
   },
   onDisconnect: (reason) => {
+    roomChat.disconnect();
     clearAllInputs();
     if (!inRoom) {
       menuError.textContent = reason;

@@ -1,4 +1,4 @@
-import { PLAYER_PHYSICS, RAFT } from './constants.js';
+import { CLIFF_EDGE_SUPPORT_MARGIN, PLAYER_PHYSICS, RAFT } from './constants.js';
 import type { GameMapDef } from './maps.js';
 import {
   CollisionOutcome,
@@ -374,7 +374,7 @@ export function stepRaftPhysicsDetailed(
   if (mapDef) {
     const updatedSample = sampleRiverCorridors(next.x, next.z, mapDef.waypoints, mapDef.shortcutWaypoints);
     const outside = (raft: RaftState, sample: ReturnType<typeof sampleRiverCorridors>) =>
-      Math.hypot(raft.x - sample.centerX, raft.z - sample.centerZ) > sample.halfWidth;
+      Math.hypot(raft.x - sample.centerX, raft.z - sample.centerZ) > sample.halfWidth - CLIFF_EDGE_SUPPORT_MARGIN;
     const beginFall = (raft: RaftState): CollisionOutcome => ({
       raft: { ...raft, falling: true, fallStartY: raft.y, vy: Math.min(raft.vy, -1) },
       hitDamage: false, hitObstacleId: null, impactPoint: null

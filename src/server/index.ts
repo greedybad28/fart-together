@@ -195,7 +195,8 @@ export async function createAppServer(options?: {
 
   const wss = new WebSocketServer({
     server: httpServer,
-    path: WS_PATH
+    path: WS_PATH,
+    maxPayload: 8 * 1024
   });
 
   const gameServer = new GameServer(wss, options?.gameOptions);

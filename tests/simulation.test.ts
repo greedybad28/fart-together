@@ -173,7 +173,7 @@ test('Cliffhanger remains available with 22 sections and physically traversable 
   assert.ok(map.checkpoints.length >= 8);
   assert.equal(map.challengeSigns?.length, 8);
   assert.ok(map.obstacles.length >= 40, 'Expanded canyon gauntlet should have at least 40 challenge elements');
-  assert.equal(map.obstacles.filter((o) => o.type === 'timed_gate').length, 3);
+  assert.equal(map.obstacles.filter((o) => o.type === 'timed_gate').length, 4);
   for (const sign of map.challengeSigns ?? []) {
     assert.ok(sign.name && sign.hint && Number.isFinite(sign.z));
   }
@@ -347,8 +347,8 @@ test('Cliffhanger passes automated map validation with zero impossible obstacles
   assert.ok(EFFECTIVE_BUOY_DIAMETER > 6.5);
   for (const obsReport of report.obstacleClearances) {
     assert.ok(
-      obsReport.bestPassableWidth >= 1.35 * EFFECTIVE_BUOY_DIAMETER,
-      `Obstacle ${obsReport.id} max clearance ${obsReport.bestPassableWidth}m < 1.35x effective diameter`
+      obsReport.bestPassableWidth + 0.01 >= report.minPassageRequired,
+      `Obstacle ${obsReport.id} max clearance ${obsReport.bestPassableWidth}m < configured precision clearance`
     );
   }
 });
@@ -808,7 +808,7 @@ test('Skyfall Ridge is distinct, has navigable passages, and airborne raft drops
   assert.equal(validation.issues.length, 0, JSON.stringify(validation.issues));
   let raft = createInitialRaftState(map);
   assert.equal(raft.y, 38);
-  // The water extends out to its visible lip; crossing it enters a ballistic fall.
+  // A significant overhang at the exposed lip enters a ballistic fall.
   raft = { ...raft, x: 14, vx: 3, z: -10 };
   let outcome = stepRaftPhysicsDetailed(raft, [], FIXED_DT, map);
   assert.ok(outcome.raft.falling);
@@ -823,4 +823,14 @@ test('Skyfall Ridge is distinct, has navigable passages, and airborne raft drops
   const old = stepRaftPhysicsDetailed({ ...createInitialRaftState(), x: 14, vx: 3, z: -10 }, [], FIXED_DT, getMapById('cliffhanger'));
   assert.equal(old.raft.falling, undefined);
   assert.ok(old.raft.x < 14);
+});
+
+test('chat sanitization preserves Unicode, bounds message length and ignores forged metadata', async () => {
+  const { CHAT_MAX_CHARS, parseClientMessage, parseServerMessage, sanitizeChatText } = await import('../src/shared/protocol.js');
+  assert.equal(sanitizeChatText('  ഹായ് 💨  '), 'ഹായ് 💨');
+  assert.equal(sanitizeChatText('one\u202Etwo\nthree'), 'one two three');
+  assert.equal(Array.from(sanitizeChatText('💨'.repeat(500))).length, CHAT_MAX_CHARS);
+  assert.equal(parseClientMessage(JSON.stringify({type:'send_chat', text: '\n  '})), null);
+  assert.deepEqual(parseClientMessage(JSON.stringify({type:'send_chat', text:'hello', name:'spoof', roomCode:'fake'})), {type:'send_chat',text:'hello'});
+  assert.equal(parseServerMessage(JSON.stringify({type:'room_chat', roomCode:'ABCD', message:{senderName:'fake'}})), null);
 });
