@@ -585,3 +585,30 @@ test('serves PWA manifest, icons, uncached service worker, and cloud proxy/CORS 
     await running.close();
   }
 });
+
+test('separate LAN and public servers keep independent room codes and lobby lists', async () => {
+  const lan = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true });
+  const online = await createAppServer({ port: 0, host: '127.0.0.1', quiet: true, publicUrl: 'https://game.example.com' });
+  const clients: TestClient[] = [];
+  try {
+    const host = await connectClient(lan.port, 'mode_host');
+    const friend = await connectClient(online.port, 'mode_friend');
+    clients.push(host, friend);
+    host.ws.send(JSON.stringify({ type: 'create_lobby', sessionId: host.sessionId, customization: makeCust('LAN Host', 0) }));
+    const welcome = await host.nextMessage((m) => m.type === 'welcome');
+    assert.equal(welcome.type, 'welcome');
+    if (welcome.type !== 'welcome') throw new Error('Missing LAN welcome');
+    friend.ws.send(JSON.stringify({ type: 'join_lobby', sessionId: friend.sessionId, roomCode: welcome.roomCode, customization: makeCust('Online Friend', 1) }));
+    const denied = await friend.nextMessage((m) => m.type === 'error');
+    assert.ok(denied.type === 'error' && denied.code === 'ROOM_NOT_FOUND');
+    friend.ws.send(JSON.stringify({ type: 'list_lobbies' }));
+    const onlineList = await friend.nextMessage((m) => m.type === 'lobbies_list');
+    assert.ok(onlineList.type === 'lobbies_list' && onlineList.lobbies.length === 0);
+    host.ws.send(JSON.stringify({ type: 'list_lobbies' }));
+    const lanList = await host.nextMessage((m) => m.type === 'lobbies_list');
+    assert.ok(lanList.type === 'lobbies_list' && lanList.lobbies.some((r) => r.code === welcome.roomCode));
+  } finally {
+    for (const c of clients) c.ws.terminate();
+    await Promise.all([lan.close(), online.close()]);
+  }
+});

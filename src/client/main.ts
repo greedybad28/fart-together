@@ -12,6 +12,7 @@ import {
   PLAYER_THEMES
 } from '../shared/constants.js';
 import { DEFAULT_MAP_ID, MapId, getMapById } from '../shared/maps.js';
+import { buildModeSwitchUrl, connectionModeForOrigin, normalizeServerOrigin, type ConnectionMode } from '../shared/connectionMode.js';
 import type {
   InputState,
   LobbySettings,
@@ -82,6 +83,15 @@ const joinLobbyBtn = document.getElementById('join-lobby-btn') as HTMLButtonElem
 const menuError = document.getElementById('menu-error') as HTMLElement;
 const refreshLobbiesBtn = document.getElementById('refresh-lobbies-btn') as HTMLButtonElement;
 const activeLobbiesList = document.getElementById('active-lobbies-list') as HTMLElement;
+const activeLobbiesHeading = document.getElementById('active-lobbies-heading') as HTMLElement;
+const modeLanBtn = document.getElementById('mode-lan-btn') as HTMLButtonElement;
+const modeOnlineBtn = document.getElementById('mode-online-btn') as HTMLButtonElement;
+const connectionInput = document.getElementById('connection-server-input') as HTMLInputElement;
+const connectionCurrent = document.getElementById('connection-current') as HTMLElement;
+const connectionHelp = document.getElementById('connection-help') as HTMLElement;
+const connectionError = document.getElementById('connection-error') as HTMLElement;
+const connectionConnectBtn = document.getElementById('connection-connect-btn') as HTMLButtonElement;
+
 const howtoBtn = document.getElementById('howto-btn') as HTMLButtonElement;
 const menuSettingsBtn = document.getElementById('menu-settings-btn') as HTMLButtonElement;
 const installAppBtn = document.getElementById('install-app-btn') as HTMLButtonElement;
@@ -667,23 +677,22 @@ async function openQrModal(): Promise<void> {
         lanUrls?: string[];
         localUrl?: string;
       };
-      if (info.publicUrl) {
-        joinUrl = `${info.publicUrl}${roomSuffix}`;
-        urls = [joinUrl];
-      } else if (
-        window.location.hostname !== 'localhost' &&
-        window.location.hostname !== '127.0.0.1' &&
-        !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(window.location.hostname) &&
-        !isNativeAppShell()
-      ) {
-        joinUrl = `${shareOrigin}${roomSuffix}`;
-        urls = [joinUrl];
-      } else if (info.lanUrls && info.lanUrls.length > 0) {
-        urls = info.lanUrls.map((u) => `${u}${roomSuffix}`);
-        joinUrl = urls[0];
-      } else if (info.localUrl) {
-        urls = [`${info.localUrl}${roomSuffix}`];
-        joinUrl = urls[0];
+      const mode = connectionModeForOrigin(getServerHttpOrigin());
+      if (mode === 'lan') {
+        const lanOrigins = (info.lanUrls ?? [])
+          .map((address) => normalizeServerOrigin(address, 'lan'))
+          .filter((address): address is string => address !== null);
+        if (lanOrigins.length) {
+          urls = lanOrigins.map((u) => `${u}${roomSuffix}`);
+          joinUrl = urls[0];
+        }
+        // Never send a LAN room code to the online server: rooms are independent.
+      } else {
+        const publicOrigin = normalizeServerOrigin(info.publicUrl ?? '', 'online');
+        if (publicOrigin) {
+          joinUrl = `${publicOrigin}${roomSuffix}`;
+          urls = [joinUrl];
+        }
       }
     }
   } catch {
@@ -1380,6 +1389,85 @@ window.addEventListener('online', () => {
     netClient.joinLobby(currentRoomCode, sessionId, myCustomization);
   }
 });
+
+// Choose an independent local or public server before entering a lobby.
+const currentServer = getServerHttpOrigin();
+const activeConnectionMode = connectionModeForOrigin(currentServer);
+let selectedConnectionMode = activeConnectionMode;
+const endpoints: Partial<Record<ConnectionMode, string>> = {};
+const incomingModes = new URLSearchParams(window.location.hash.slice(1));
+for (const mode of ['lan', 'online'] as const) {
+  const value = normalizeServerOrigin(incomingModes.get(`ft-${mode}`) ?? '', mode)
+    ?? normalizeServerOrigin(localStorage.getItem(`ft_mode_${mode}`) ?? '', mode);
+  if (value) endpoints[mode] = value;
+}
+endpoints[activeConnectionMode] = currentServer;
+const publicDefault = normalizeServerOrigin(import.meta.env.VITE_PUBLIC_URL ?? '', 'online');
+if (!endpoints.online && publicDefault) endpoints.online = publicDefault;
+for (const mode of ['lan', 'online'] as const) {
+  if (endpoints[mode]) localStorage.setItem(`ft_mode_${mode}`, endpoints[mode]!);
+}
+if (incomingModes.has('ft-lan') || incomingModes.has('ft-online')) {
+  // A room from the other server cannot be reused: prevent stale auto-rejoin.
+  sessionStorage.removeItem('ft_room_code');
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+}
+function renderConnectionChoice(): void {
+  const isLan = selectedConnectionMode === 'lan';
+  modeLanBtn.setAttribute('aria-pressed', String(isLan));
+  modeOnlineBtn.setAttribute('aria-pressed', String(!isLan));
+  connectionCurrent.textContent = `Current: ${activeConnectionMode.toUpperCase()}`;
+  connectionInput.value = endpoints[selectedConnectionMode] ?? '';
+  connectionInput.placeholder = isLan ? 'http://192.168.1.20:3000' : 'https://your-game.onrender.com';
+  connectionHelp.textContent = isLan
+    ? 'Same Wi-Fi: start the game server on a host device and enter its LAN address.'
+    : 'Different Wi-Fi: everyone uses the same public HTTPS game server and room code.';
+  connectionError.hidden = true;
+  connectionConnectBtn.textContent = isLan ? 'Open LAN' : 'Open Online';
+  syncConnectionChoice();
+}
+function syncConnectionChoice(): void {
+  const target = normalizeServerOrigin(connectionInput.value, selectedConnectionMode);
+  const pending = selectedConnectionMode !== activeConnectionMode || target !== currentServer;
+  createLobbyBtn.disabled = pending;
+  joinLobbyBtn.disabled = pending;
+  refreshLobbiesBtn.disabled = pending;
+  activeLobbiesList.hidden = pending;
+  activeLobbiesHeading.textContent = pending
+    ? 'Open selected server to see lobbies'
+    : `Active ${activeConnectionMode.toUpperCase()} Lobbies`;
+}
+connectionInput.addEventListener('input', syncConnectionChoice);
+modeLanBtn.addEventListener('click', () => { selectedConnectionMode = 'lan'; renderConnectionChoice(); });
+modeOnlineBtn.addEventListener('click', () => { selectedConnectionMode = 'online'; renderConnectionChoice(); });
+connectionConnectBtn.addEventListener('click', () => {
+  if (inRoom) return;
+  const target = normalizeServerOrigin(connectionInput.value, selectedConnectionMode);
+  if (!target) {
+    connectionError.textContent = selectedConnectionMode === 'lan'
+      ? 'Enter a local address such as http://192.168.1.20:3000.'
+      : 'Enter your public HTTPS game URL (not a room invite link).';
+    connectionError.hidden = false;
+    return;
+  }
+  endpoints[selectedConnectionMode] = target;
+  localStorage.setItem(`ft_mode_${selectedConnectionMode}`, target);
+  if (target === currentServer) {
+    showToast(`Already using ${selectedConnectionMode.toUpperCase()} server`);
+    return;
+  }
+  // Navigation rather than cross-origin WebSocket avoids HTTPS-to-LAN mixed-content blocking.
+  // Native shells keep their local app UI and reload with the selected server override.
+  sessionStorage.removeItem('ft_room_code');
+  netClient.disconnect();
+  if (isNativeAppShell()) {
+    localStorage.setItem('ft_server_override', target);
+    window.location.reload();
+  } else {
+    window.location.assign(buildModeSwitchUrl(target, endpoints));
+  }
+});
+renderConnectionChoice();
 
 // Initial lobby list fetch & reconnect if session already had a room code
 const previousRoom = sessionStorage.getItem('ft_room_code');

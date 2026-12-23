@@ -1315,3 +1315,17 @@ kbd {
   position: relative;
   z-index: 1;
 }
+
+/* LAN / Online server choice; keep touch targets usable in landscape. */
+.connection-picker { display: grid; gap: 6px; padding: 9px 12px; margin: 0 0 10px; border: 2px solid #334155; border-radius: 12px; background: #0f172a; }
+.connection-heading, .connection-server-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.mode-toggle { display: flex; gap: 5px; }
+.mode-toggle button { min-height: 36px; border: 2px solid #334155; border-radius: 9px; padding: 6px 13px; background: #1e293b; color: #cbd5e1; font-weight: 900; font-size: 12px; cursor: pointer; }
+.mode-toggle button[aria-pressed="true"] { border-color: #4ade80; background: #14532d; color: #bbf7d0; }
+.connection-current { color: #7dd3fc; font-size: 11px; font-weight: 800; text-align: right; }
+.connection-server-row input { min-width: 0; flex: 1; width: auto; }
+.connection-server-row button { flex: 0 0 auto; min-height: 36px; }
+.connection-help { margin: 0; color: #cbd5e1; font-size: 11px; line-height: 1.35; }
+.connection-picker .error-text { margin: 0; }
+
+#active-lobbies-list[hidden] { display: none; }

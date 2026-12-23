@@ -732,3 +732,24 @@ test('physics-based full traversal across Cliffhanger succeeds for 2, 3, and 8 p
     );
   }
 });
+
+test('LAN / Online mode accepts only compatible server addresses and preserves both choices', async () => {
+  const { normalizeServerOrigin, connectionModeForOrigin, buildModeSwitchUrl } = await import('../src/shared/connectionMode.js');
+  assert.equal(connectionModeForOrigin('http://192.168.1.2:3000'), 'lan');
+  assert.equal(connectionModeForOrigin('https://fart-together.onrender.com'), 'online');
+  assert.equal(normalizeServerOrigin('192.168.1.2:3000', 'lan'), 'http://192.168.1.2:3000');
+  assert.equal(normalizeServerOrigin('localhost:3000', 'lan'), 'http://localhost:3000');
+  assert.equal(normalizeServerOrigin('http://[::1]:3000', 'lan'), 'http://[::1]:3000');
+  assert.equal(normalizeServerOrigin('fart-together.onrender.com', 'online'), 'https://fart-together.onrender.com');
+  assert.equal(normalizeServerOrigin('http://fart-together.onrender.com', 'online'), null);
+  assert.equal(normalizeServerOrigin('https://fart-together.onrender.com', 'lan'), null);
+  assert.equal(normalizeServerOrigin('http://192.168.1.2:3000', 'online'), null);
+  assert.equal(normalizeServerOrigin('https://example.com/?room=ABC', 'online'), null);
+  assert.equal(normalizeServerOrigin('https://user:pass@example.com', 'online'), null);
+  const url = new URL(buildModeSwitchUrl('http://192.168.1.2:3000', { lan: 'http://192.168.1.2:3000', online: 'https://fart-together.onrender.com' }));
+  assert.equal(url.origin, 'http://192.168.1.2:3000');
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  assert.equal(fragment.get('ft-lan'), 'http://192.168.1.2:3000');
+  assert.equal(fragment.get('ft-online'), 'https://fart-together.onrender.com');
+  assert.equal(url.search, '');
+});

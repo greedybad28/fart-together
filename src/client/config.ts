@@ -1,4 +1,5 @@
 import { WS_PATH } from '../shared/constants.js';
+import { isLanOrigin } from '../shared/connectionMode.js';
 
 function stripTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
@@ -12,6 +13,10 @@ export function isNativeAppShell(): boolean {
 }
 
 export function getServerHttpOrigin(): string {
+  if (isNativeAppShell()) {
+    const explicit = localStorage.getItem('ft_server_override');
+    if (explicit && /^https?:\/\//i.test(explicit)) return stripTrailingSlash(explicit);
+  }
   const envServer = import.meta.env.VITE_SERVER_URL;
   if (typeof envServer === 'string' && envServer.trim().length > 0) {
     return stripTrailingSlash(envServer.trim());
@@ -36,7 +41,7 @@ export function getServerHttpOrigin(): string {
 
 export function getWebSocketUrl(): string {
   const envWs = import.meta.env.VITE_WS_URL;
-  if (typeof envWs === 'string' && envWs.trim().length > 0) {
+  if (typeof envWs === 'string' && envWs.trim().length > 0 && !(isNativeAppShell() && localStorage.getItem('ft_server_override'))) {
     return stripTrailingSlash(envWs.trim());
   }
 
@@ -52,6 +57,8 @@ export function getWebSocketUrl(): string {
 }
 
 export function getShareOrigin(): string {
+  const activeOrigin = getServerHttpOrigin();
+  if (isLanOrigin(activeOrigin) || (isNativeAppShell() && localStorage.getItem('ft_server_override'))) return activeOrigin;
   const envPublic = import.meta.env.VITE_PUBLIC_URL;
   if (typeof envPublic === 'string' && envPublic.trim().length > 0) {
     return stripTrailingSlash(envPublic.trim());

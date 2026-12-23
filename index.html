@@ -126,6 +126,22 @@
           </div>
         </div>
 
+        <section class="connection-picker" aria-label="Connection mode">
+          <div class="connection-heading">
+            <div class="mode-toggle" role="group" aria-label="Choose LAN or Online">
+              <button id="mode-lan-btn" type="button" aria-pressed="false">📶 LAN</button>
+              <button id="mode-online-btn" type="button" aria-pressed="false">🌐 ONLINE</button>
+            </div>
+            <span id="connection-current" class="connection-current"></span>
+          </div>
+          <div class="connection-server-row">
+            <input id="connection-server-input" aria-label="Game server address" type="url" inputmode="url" autocomplete="url" spellcheck="false" />
+            <button id="connection-connect-btn" type="button" class="cartoon-btn btn-green">Connect</button>
+          </div>
+          <p id="connection-help" class="connection-help"></p>
+          <p id="connection-error" class="error-text" role="alert" hidden></p>
+        </section>
+
         <div class="menu-grid">
           <section class="cartoon-box">
             <h2 class="section-heading">Your Swimmer</h2>
@@ -176,7 +192,7 @@
             <p id="menu-error" class="error-text" hidden></p>
 
             <div class="lobbies-header">
-              <span class="field-label">Active LAN Lobbies</span>
+              <span id="active-lobbies-heading" class="field-label">Active Lobbies</span>
               <button id="refresh-lobbies-btn" type="button" class="mini-btn">Refresh</button>
             </div>
             <div id="active-lobbies-list" class="lobbies-list"></div>

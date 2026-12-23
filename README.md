@@ -5,6 +5,7 @@ A mobile-first, Mini Militia-inspired 3D cartoon LAN party game for 2–8 friend
 ## Features
 
 - **Main Menu & Online/LAN Lobbies**: Create or join lobbies via 4-character room codes, `?room=CODE` links, live Active Lobbies list, or QR/copyable invite links over Wi-Fi or the internet.
+- **LAN / Online switch**: Choose your connection on the main menu. LAN opens the local host on your Wi-Fi; Online opens the deployed HTTPS game server. Create and join rooms on the selected server only.
 - **PWA & Mobile-Ready**: Installable Progressive Web App (`manifest.webmanifest`, PNG icons, `/sw.js` app-shell cache), fullscreen & landscape support, scroll/pinch-zoom lock, safe-area HUD layout, plus ready-to-use `Dockerfile`, `render.yaml`, and `capacitor.config.json` (see [DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 - **Player Customization & 9 Buoy Skins**: Customize nickname, cartoon animal species, arc-matched color, and 3D accessories; hosts swap between 9 shared floating ring skins (`Classic Lifebuoy`, `Pink Flamingo`, `Sprinkle Donut`, `Crispy Vada`, `Toxic Tube`, `Captain Ring`, `Watermelon Splash`, `Cosmic UFO`, `Choco Waffle`).
 - **Phone-First Camera, Screen Labels & Touch Controls**: Aspect-normalized chase camera keeps the buoy at ~29–31% of smartphone screen width (group ~39–41%), paired with crisp `18–22px` screen-space player names, `126px` virtual joystick, `108px` `FART` button, and live heart damage flash.
